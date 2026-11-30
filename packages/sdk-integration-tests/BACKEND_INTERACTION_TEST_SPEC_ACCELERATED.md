@@ -435,6 +435,7 @@ packages/sdk-integration-tests/
     h-service-position.accel.itest.ts     # copy + occupancy across a boundary
     i-purchasing.accel.itest.ts     # copy + an approved order held overnight
     j-vendor-bills.accel.itest.ts   # copy + a matched bill approved the next day
+    k-bank.accel.itest.ts           # copy + the statement entered the next morning
     z-year-volume.accel.itest.ts    # NEW: the 365-day run and its ledger assertions
   src/runs/
     acceleratedYear.ts              # NEW: the same day runner as a populate run
@@ -558,7 +559,7 @@ scope for this task.
 | `assertNonAcceleratedBackend` | `assertAcceleratedBackend` |
 | real-date assertions on persisted timestamps | virtual-date assertions, tolerant of a boundary crossed mid-request |
 
-- [x] Copy and substitute all eleven suites (Suites G, I and J added 2026-11-30).
+- [x] Copy and substitute all twelve suites (Suites G, I, J and K added 2026-11-30).
 - [x] Keep every role negative and every authorization assertion unchanged: both
   single-credential and role mode remain supported.
 - [x] Each copy exercises at least one virtual-day boundary, and
@@ -976,6 +977,7 @@ packages/sdk-integration-tests/
       h-service-position.itest.ts
       i-purchasing.itest.ts
       j-vendor-bills.itest.ts
+      k-bank.itest.ts
 ```
 
 Framework decisions:
@@ -1970,7 +1972,7 @@ covers. `acct` (`customer_accounts`) holds no AP permission.
 `500 PAYMENT_GATEWAY_FAILURE` and is left `GATEWAY_PENDING` with no allocation:
 alpha's compose defaults `PAYMENT_GATEWAY_PROVIDER` to `stripe`, which has no
 working key there. J7 is marked `it.failing` until alpha runs a gateway that
-answers (`local`, backend #2642). A bill's `billDate` reads five hours after the
+answers (`local`, backend #2642; filed as #4343). A bill's `billDate` reads five hours after the
 `receivedDate` sent.
 
 - [x] **J1** A delivery received (PO, ASN, priced receipt), then its bill from the
@@ -1994,6 +1996,51 @@ answers (`local`, backend #2642). A bill's `billDate` reads five hours after the
   409 `AP_BILL_NOT_APPROVABLE`.
 - [x] **J9** A receipt no invoice will match, voided → `VOIDED`, nothing posted.
 - [x] **J10** An approved, unpaid bill voided → `VOIDED` with a reversal reference.
+
+## Task 16: Suite K — Bank Deposits, Statements and Reconciliation
+
+The accelerated copy (`k-bank.accel.itest.ts`) counts every business date from
+the virtual day it starts on, runs the register with the shop, and enters the
+bank's statement the next virtual morning, across a day boundary.
+
+The agent-QA daemon deposits the week's drawer cash, enters a bank statement and
+reconciles it every week. Suite K does the same on a bank account of the run's
+own, a reconcilable `BANK_CASH` GL account with a bank profile and an opening
+balance, so the reconciliation sees only the run's entries. Alpha's shared Cash
+account carries every shop's traffic, and no statement could be written for it.
+
+**Acting personas:** `admin` creates the account, enters the statement and
+prepares the reconciliation; `controller` records and reverses the deposits and
+finalizes; `advisor` runs the register that produces the cash.
+
+**What alpha does (2026-11-30).** GL account codes are `####-###` digits; a code
+that breaks the pattern is refused as "accountCode is required". The deposit and
+opening-balance endpoints declare no response schema (the client types them
+`object`). An account's first statement needs a `gapAcknowledgement`; amounts
+beyond two decimals are refused (`AMOUNT_PRECISION_EXCEEDS_CURRENCY`); a
+reconciliation starts from a committed statement (an account with no bank feed);
+a `BANK_FEE` adjustment is signed negative.
+
+- [x] **K1** The run's bank account: `ASSET` / `BANK_CASH`, reconcilable, active;
+  its profile; an opening balance of 1,000.00 posted (statement = book balance).
+- [x] **K2** A register session on the run's terminal: one walk-in cash sale,
+  dropped in full, closed on an exact count (over/short 0); pos-accounting lists
+  the session as undeposited.
+- [x] **K3** The session deposited to the run account: `RECORDED`, amount =
+  expected cash = the sale's cash, clearing net 0, a journal entry; a second
+  deposit of it → 409 `DEPOSIT_SESSION_ALREADY_DEPOSITED`.
+- [x] **K4** The deposit reversed → `REVERSED`; the session is deposited again
+  under a new deposit id.
+- [x] **K5** A statement whose lines miss its closing balance by 1.00 → refused;
+  the true one (the deposit, a 12.50 service charge) → `COMMITTED`, 2 bank
+  transactions.
+- [x] **K6** The reconciliation opens with difference −12.50; auto-match proposes
+  the deposit (`EXACT_AMOUNT`, `REFERENCE_MATCH`); accepted, the ledger side is
+  fully explained and one bank line remains.
+- [x] **K7** Submitting now → 422 `RECONCILIATION_NOT_BALANCED`; the charge booked
+  as a `BANK_FEE` adjustment → difference 0, nothing unexplained.
+- [x] **K8** Submitted by its preparer; the preparer's finalize is refused; the
+  controller's → `FINALIZED`.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 

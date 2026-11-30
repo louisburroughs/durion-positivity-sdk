@@ -198,8 +198,8 @@ describe('Suite J — vendor bills and AP payments', () => {
 
   // Alpha's AP gateway is the Stripe adapter without a working key (compose defaults
   // PAYMENT_GATEWAY_PROVIDER to stripe), so every AP payment answers 500 PAYMENT_GATEWAY_FAILURE and
-  // stays GATEWAY_PENDING. Marked failing until alpha runs a gateway that answers (provider=local,
-  // backend #2642); then drop `.failing`.
+  // stays GATEWAY_PENDING (durion-positivity-backend#4343). Marked failing until alpha runs a gateway
+  // that answers (provider=local, backend #2642); then drop `.failing`.
   it.failing('J7: another person pays it, and the bill is settled', async () => {
     const bankAccountId = await payFromAccount();
     const payment = await call('executeApPayment', () => pay(admin, bill.vendorBillId, `PAY-J7-${context.runId}`, bankAccountId));
