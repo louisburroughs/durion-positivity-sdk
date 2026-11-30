@@ -317,6 +317,7 @@ packages/sdk-integration-tests/
       g-register-sales.itest.ts
       h-service-position.itest.ts
       i-purchasing.itest.ts
+      j-vendor-bills.itest.ts
 ```
 
 Framework decisions:
@@ -1303,6 +1304,53 @@ and ensures the seed vendor.
   order → `CLOSED`, balance 0, every line open 0; a revision → 409.
 - [x] **I9** A cancelled draft → `CANCELLED`; approving it → 409
   `PURCHASE_ORDER_INVALID_STATE`.
+
+## Task 15: Suite J — Vendor Bills and AP Payments
+
+The agent-QA daemon's vendor-bills and weekly-ap-run scenarios read the payables
+every day but have never reached a decision (they run out of budget first), so
+nothing exercised a bill from delivery to payment. Suite J does.
+
+`createAccountingClient` exposed only five of the accounting APIs; it now also
+hands out the vendor-bill, AP payment, AP approval policy, bank account, bank
+statement, bank reconciliation, bank deposit, bank transaction and cash position
+APIs.
+
+**Acting personas** follow the starter roles. Only `controller`
+(`finance_books_and_close`) holds the AP approvals; `admin` (`full_access`) is the
+second person AP needs: it records and matches the bills and pays them. Alpha's AP
+policy refuses a creator's approval and an approver's payment, and its clerk limit
+is 0, so every bill is `OVER_LIMIT`, which the controller's `approve_over_limit`
+covers. `acct` (`customer_accounts`) holds no AP permission.
+
+**What alpha does (2026-11-30).** Every AP payment answers
+`500 PAYMENT_GATEWAY_FAILURE` and is left `GATEWAY_PENDING` with no allocation:
+alpha's compose defaults `PAYMENT_GATEWAY_PROVIDER` to `stripe`, which has no
+working key there. J7 is marked `it.failing` until alpha runs a gateway that
+answers (`local`, backend #2642). A bill's `billDate` reads five hours after the
+`receivedDate` sent.
+
+- [x] **J1** A delivery received (PO, ASN, priced receipt), then its bill from the
+  goods-received event: `PENDING_RECEIPT_MATCH`, channel `GOODS_RECEIPT`, total =
+  quantity × price; `MATCHED_TO_DELIVERY` FAIL `INVOICE_NOT_MATCHED`; the
+  origin event id finds the same bill.
+- [x] **J2** Approving it before an invoice → 409 `AP_BILL_NOT_APPROVABLE`
+  (the status guard answers before `AP_BILL_AWAITING_INVOICE`).
+- [x] **J3** The vendor's invoice matches it: HIGH confidence within tolerance,
+  `AWAITING_APPROVAL`, submitted by `SYSTEM`, tier `OVER_LIMIT`, the bill number
+  is the invoice reference.
+- [x] **J4** The recorder cannot approve: `APPROVE` offered with `allowed = false`,
+  `AP_BILL_SELF_APPROVAL`; the call → 403 `AP_BILL_SELF_APPROVAL`.
+- [x] **J5** The controller approves: `APPROVED`, approved by a `PERSON`, a journal
+  entry posted, the whole amount open.
+- [x] **J6** The approver's payment → 403 `AP_PAYMENT_SELF_APPROVED_BILL`; the bill
+  stays open.
+- [ ] **J7** Another person pays it and the bill is settled (`it.failing` on alpha:
+  the AP gateway).
+- [x] **J8** A matched bill rejected → `REJECTED`, nothing posted; approving it →
+  409 `AP_BILL_NOT_APPROVABLE`.
+- [x] **J9** A receipt no invoice will match, voided → `VOIDED`, nothing posted.
+- [x] **J10** An approved, unpaid bill voided → `VOIDED` with a reversal reference.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 
