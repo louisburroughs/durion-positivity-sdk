@@ -26,6 +26,7 @@ file is the operator's guide.
 | `d-receiving` | PO → ASN → receipt → availability → putaway, and workorder-directed receiving |
 | `e-cycle-count` | Plan → generate tasks → count → recount → adjustment → approve → post, in an isolated bin |
 | `f-time-reporting` | Labor sessions and timers, supervisor-only labor adjustment with its audit trail (and its arrival in pos-people's totals), the payroll clock, and attendance approval |
+| `g-register-sales` | Register session on the run's own terminal, walk-in counter sale through quote, checkout and cash tender (with change and replay), a manager's void, a bank drop, and the close with X and Z reports |
 | `h-service-position` | A workorder's bay / mobile unit / HOLD position and its technician: one open workorder per bay or unit, HOLD unbounded, the two assignments independent |
 
 Each of these has an accelerated copy under `src/suites-accelerated`
@@ -814,7 +815,7 @@ src/
     00-harness.itest.ts   a-appointments.itest.ts   b-estimates.itest.ts
     c-workorder-execution.itest.ts                  d-receiving.itest.ts
     e-cycle-count.itest.ts                          f-time-reporting.itest.ts
-    h-service-position.itest.ts
+    g-register-sales.itest.ts                       h-service-position.itest.ts
 ```
 
 Suites receive the shared reference fixture through `ITEST_CONTEXT_FILE`,
