@@ -21,7 +21,7 @@ import {
 } from './BankReconciliationExceptionRequest';
 
 /**
- * Optional close request carrying a bank reconciliation exception
+ * Optional close request carrying a bank reconciliation exception or an early-close override
  * @export
  * @interface PeriodCloseRequest
  */
@@ -32,6 +32,12 @@ export interface PeriodCloseRequest {
      * @memberof PeriodCloseRequest
      */
     bankReconciliationException?: BankReconciliationExceptionRequest;
+    /**
+     * Why the period closes before it has ended, that is while its last day is today or later in the tenant's accounting time zone (#4352); 10 to 1000 characters (400 VALIDATION_ERROR otherwise). Honoured for a caller holding accounting:period:override and recorded in the PERIOD_CLOSE_EARLY audit row; without it, or without the permission, such a close is refused with 422 PERIOD_NOT_ENDED. Ignored when the period has ended
+     * @type {string}
+     * @memberof PeriodCloseRequest
+     */
+    earlyCloseJustification?: string;
 }
 
 /**
@@ -52,6 +58,7 @@ export function PeriodCloseRequestFromJSONTyped(json: any, ignoreDiscriminator: 
     return {
         
         'bankReconciliationException': json['bankReconciliationException'] == null ? undefined : BankReconciliationExceptionRequestFromJSON(json['bankReconciliationException']),
+        'earlyCloseJustification': json['earlyCloseJustification'] == null ? undefined : json['earlyCloseJustification'],
     };
 }
 
@@ -62,6 +69,7 @@ export function PeriodCloseRequestToJSON(value?: PeriodCloseRequest | null): any
     return {
         
         'bankReconciliationException': BankReconciliationExceptionRequestToJSON(value['bankReconciliationException']),
+        'earlyCloseJustification': value['earlyCloseJustification'],
     };
 }
 

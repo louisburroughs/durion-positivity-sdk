@@ -69,7 +69,7 @@ export interface GoodsReceivedEvent {
      */
     purchaseOrderNumber?: string;
     /**
-     * Date goods were received
+     * When the goods were received: a local date-time in the tenant's accounting time zone. A value sent with an offset (for example a trailing Z) is taken as an instant and converted to that zone before the bill is dated (422 ACCOUNTING_TIME_ZONE_UNSET when the tenant has no accounting time zone)
      * @type {Date}
      * @memberof GoodsReceivedEvent
      */
