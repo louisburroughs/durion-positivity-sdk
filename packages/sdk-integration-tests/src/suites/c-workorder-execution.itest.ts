@@ -628,15 +628,20 @@ describe('Suite C — workorder execution', () => {
   }, 300_000);
 
   describe('role-mode negatives', () => {
-    itInRoleMode('a technician cannot complete the workorder', async () => {
-      await expectHttpError(
+    // Completing a workorder is a shop-floor grant (2026-11). The suite's
+    // workorder is already completed by now, so the technician's attempt passes
+    // the permission check and is refused by the workorder's own state instead.
+    itInRoleMode('a technician may complete a workorder; a completed one refuses on state', async () => {
+      const status = await expectHttpError(
         tech.workorder.workOrderAPIApi.completeWorkorder({
           workorderId,
           completeWorkorderRequest: { completionNotes: 'tech attempt' },
         }),
-        401,
-        403,
+        400,
+        409,
+        422,
       );
+      console.log(`[C] technician completion of a completed workorder refused on state with HTTP ${status}`);
     });
 
     itInRoleMode('an advisor cannot start a labor timer', async () => {

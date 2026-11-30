@@ -82,8 +82,6 @@ const jwtClaim = (token: string, name: string): string => {
 describe('Suite F — attendance approval and workorder time on task', () => {
   const LABOR_PRICE = 132.5;
   const ADJUSTED_HOURS = 2.25;
-  const BILLABLE_MINUTES = 135;
-  const BREAK_MINUTES = 30;
   /** F7b: what the second labor entry is corrected to, and so what pos-people must add to its totals. */
   const E2E_HOURS = 1.5;
   /** F7c: the correction made once the workorder is closed. Distinct from F6's, so it is a change. */
@@ -96,8 +94,6 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   let admin: DomainClients;
   let manager: DomainClients;
   let tech: DomainClients;
-  /** Holds accounting:time:export, which is what reads pos-people's job-time totals (F7b). */
-  let controller: DomainClients;
 
   let customer: CreatedCustomer;
   let promoted: PromotedWorkorder;
@@ -166,7 +162,6 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     admin = personas.as('admin');
     manager = personas.as('manager');
     tech = personas.as('tech');
-    controller = personas.as('controller');
     managerUserId = jwtClaim(manager.auth.getToken(), 'uid');
     ctx = {
       runId: context.runId,
@@ -461,12 +456,13 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   /**
    * The technician's job hours as pos-people reports them for today, read
    * through the attendance-vs-job-time discrepancy report. Not scoped to a
-   * location: the fact carries the workorder's shop, and the controller's export
-   * permission already bounds what the report returns.
+   * location: the fact carries the workorder's shop, and the manager's
+   * location-scoped people:attendance_report:view narrows the report to the
+   * manager's reach.
    */
   const jobHoursReported = async (): Promise<number> => {
     const rows = await call('getAttendanceDiscrepancyReport', () =>
-      controller.people.peopleReportsAPIApi.getAttendanceDiscrepancyReport({
+      manager.people.peopleReportsAPIApi.getAttendanceDiscrepancyReport({
         startDate: isoDate(-1),
         endDate: isoDate(1),
         timezone: 'UTC',
@@ -483,7 +479,8 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   // ext_workorder_job_time, a supervisor's correction sends
   // workorder.labor-adjustment.recorded.v1, and pos-people's per-employee totals
   // move to the adjusted minutes. The read is the discrepancy report, which is
-  // accounting:time:export - the controller's, not the manager's.
+  // people:attendance_report:view - the manager roles', not the controller's
+  // (accounting:time:export alone no longer admits it).
   //
   // A second labor entry rather than F6's, so this test owns both ends of the
   // measurement: the baseline is read with this entry stopped and unadjusted,
@@ -632,17 +629,17 @@ describe('Suite F — attendance approval and workorder time on task', () => {
       admin.people.workSessionsAPIApi.submitWorkSession({
         idempotencyKey: crypto.randomUUID(),
         id: workSessionId,
-        workSessionSubmitRequest: {
-          billableMinutes: BILLABLE_MINUTES,
-          breakMinutes: BREAK_MINUTES,
-          submittedAt: new Date(),
-        },
       }),
     );
     console.log(`[F8] session ${workSessionId} -> ${submitted.status}`);
     expect(submitted.status).toBe('SUBMITTED');
-    expect(submitted.billableMinutes).toBe(BILLABLE_MINUTES);
-    expect(submitted.breakMinutes).toBe(BREAK_MINUTES);
+    // The server computes both figures from the session and ignores any the
+    // client sends (backend #3394): whole minutes, fractions truncated.
+    const minutes = (from?: Date, to?: Date) => Math.floor((to!.getTime() - from!.getTime()) / 60_000);
+    const breakMinutes = minutes(breakStopped.startedAt, breakStopped.endedAt);
+    expect(submitted.breakMinutes).toBe(breakMinutes);
+    expect(submitted.billableMinutes).toBe(Math.max(0, minutes(submitted.startedAt, submitted.endedAt) - breakMinutes));
+    expect(submitted.submittedAt).toBeDefined();
   }, 240_000);
 
   it('F9 — a session that is already submitted cannot be submitted again, and neither clock accepts a double start', async () => {
@@ -650,11 +647,6 @@ describe('Suite F — attendance approval and workorder time on task', () => {
       admin.people.workSessionsAPIApi.submitWorkSession({
         idempotencyKey: crypto.randomUUID(),
         id: workSessionId,
-        workSessionSubmitRequest: {
-          billableMinutes: BILLABLE_MINUTES,
-          breakMinutes: BREAK_MINUTES,
-          submittedAt: new Date(),
-        },
       }),
       409,
     );

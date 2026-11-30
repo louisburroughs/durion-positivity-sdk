@@ -412,9 +412,11 @@ describe('Suite A — appointments', () => {
       await expectHttpError(bookAppointment(tech), 401, 403);
     });
 
-    itInRoleMode('a technician cannot bridge an appointment into an estimate', async () => {
+    // The shop-floor role writes up the work it finds, so bridging an appointment
+    // into an estimate is a technician's to do (shop_floor grants, 2026-11).
+    itInRoleMode('a technician can bridge an appointment into an estimate', async () => {
       const appointment = await bookAppointment(advisor);
-      await expectHttpError(
+      const bridged = await call('createEstimateFromAppointment (technician)', () =>
         tech.workorder.estimatesFromAppointmentsApi.createEstimateFromAppointment({
           idempotencyKey: crypto.randomUUID(),
           createEstimateFromAppointmentRequest: {
@@ -424,9 +426,8 @@ describe('Suite A — appointments', () => {
             locationId: context.referenceCache.locationId,
           },
         }),
-        401,
-        403,
       );
+      expect(bridged.estimateId).toBeTruthy();
     });
   });
 

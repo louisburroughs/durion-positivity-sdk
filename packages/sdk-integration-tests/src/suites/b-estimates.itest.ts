@@ -289,13 +289,16 @@ describe('Suite B — estimates', () => {
   });
 
   describe('role-mode negatives', () => {
-    itInRoleMode('a technician cannot approve an estimate', async () => {
+    // The shop-floor role may record the customer's approval at the bay, so the
+    // technician's SIGNATURE approval is accepted and attributed to them
+    // (shop_floor grants, 2026-11).
+    itInRoleMode('a technician can record a customer\'s signature approval', async () => {
       const { estimateId, customer: party } = await freshEstimate();
       await addLaborLine(advisor, ctx, estimateId, serviceIds[0], LABOR_ONE_PRICE);
       await advisor.workorder.estimateAPIApi.calculateEstimateTotals({ estimateId });
       await advisor.workorder.estimateAPIApi.submitEstimateForApproval({ estimateId });
 
-      await expectHttpError(
+      const approved = await call('approveEstimate (technician)', () =>
         tech.workorder.estimateAPIApi.approveEstimate({
           estimateId,
           approveEstimateRequest: {
@@ -306,9 +309,9 @@ describe('Suite B — estimates', () => {
             signatureMimeType: 'image/png',
           },
         }),
-        401,
-        403,
       );
+      expect(approved.approvalMethod).toBe('SIGNATURE');
+      expect(approved.approvalRecordedBy).toBe(tech.username);
     }, 180_000);
   });
 });

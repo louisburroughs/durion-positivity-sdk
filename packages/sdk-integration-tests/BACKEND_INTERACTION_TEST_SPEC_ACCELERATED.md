@@ -1576,7 +1576,8 @@ before starting its own, and F9 leaves the person clocked out.
   running timer; `stopTimers` stops it; `getJobTimeTotals` answers for the day.
 - [ ] **F8 — The payroll clock.** Clock in → break start → break stop → clock
   out → submit, asserting `ACTIVE`, the open and closed break, `ENDED`, then
-  `SUBMITTED` with the submitted minutes.
+  `SUBMITTED` with the server-computed break and billable minutes (the client
+  sends none; backend #3394).
 - [ ] **F9 — Clock negatives.** A submitted session is not re-submitted (409);
   a second clock-in while one is open is a conflict (409).
 - [ ] **F10 — Timekeeping is the manager's.** Pay periods list for
