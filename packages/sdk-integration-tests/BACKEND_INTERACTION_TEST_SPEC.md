@@ -316,6 +316,7 @@ packages/sdk-integration-tests/
       f-time-reporting.itest.ts
       g-register-sales.itest.ts
       h-service-position.itest.ts
+      i-purchasing.itest.ts
 ```
 
 Framework decisions:
@@ -1270,6 +1271,38 @@ total. A session with an order still in `PENDING_PAYMENT` cannot close
 - [x] **G9** Closed on an exact count: `CLOSING`, then `CLOSED` with over/short
   0; the Z report's counted cash and cash settlements agree; the terminal has
   no current session.
+
+## Task 14: Suite I — Purchasing
+
+The agent-QA daemon raises, revises and receives purchase orders at every shop
+(stock-order, weekly-purchasing). Suite D covers receiving into stock; Suite I
+covers the order itself: the revise gate (backend #2632), the expected-version
+check (#2681), the line lifecycle (#2635) and the ex-tax open balance (#2633).
+
+**Acting personas:** `parts` raises, revises and receives; `manager` approves,
+short-closes, closes and cancels; `admin` creates the run's two catalog products
+and ensures the seed vendor.
+
+- [x] **I1** A two-line draft: `DRAFT`, subtotal = Σ quantity × unit cost, open
+  balance = the subtotal (ex-tax).
+- [x] **I2** A line with no `skuId` → 400 `VALIDATION_ERROR` (`lines[0].skuId`;
+  a 500 before backend #4124).
+- [x] **I3** Revised on the version read: version + 1, every line id replaced,
+  the subtotal recomputed; a revision built on the old version →
+  409 `PURCHASE_ORDER_VERSION_CONFLICT` naming the order.
+- [x] **I4** (role mode) The parts clerk cannot approve → 403.
+- [x] **I5** An approval on an older version → 409
+  `PURCHASE_ORDER_VERSION_CONFLICT`; on the current one → `APPROVED`.
+- [x] **I6** Approved with nothing received: a revision is allowed and the order
+  stays `APPROVED`.
+- [x] **I7** A partial receipt on line 1 → `PARTIALLY_RECEIVED`, the balance down
+  by the received value, the line's received and open quantities; a revision →
+  409 `PURCHASE_ORDER_INVALID_STATE`.
+- [x] **I8** Short-closing part of line 1 → its cancelled and open quantities,
+  still `PARTIALLY_RECEIVED`; short-closing more than is open → 409; closing the
+  order → `CLOSED`, balance 0, every line open 0; a revision → 409.
+- [x] **I9** A cancelled draft → `CANCELLED`; approving it → 409
+  `PURCHASE_ORDER_INVALID_STATE`.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 
