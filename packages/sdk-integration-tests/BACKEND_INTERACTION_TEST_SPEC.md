@@ -937,7 +937,8 @@ before starting its own, and F9 leaves the person clocked out.
 - [ ] **F7 — Timers and totals.** `getActiveTimers` shows the technician's own
   running timer; `stopTimers` stops it; `getJobTimeTotals` answers for the day.
 - [ ] **F7b — End to end into pos-people.** A second entry is stopped, the
-  controller reads the technician's job hours from the discrepancy report, the
+  manager reads the technician's job hours from the discrepancy report
+  (`people:attendance_report:view`, a manager-role grant), the
   manager corrects the entry, and the report rises by at least the correction.
   Polled, for the eventual consistency; at least, because alpha is shared.
 - [ ] **F7c — Closed workorder warns.** The suite's workorder is completed, then
@@ -945,7 +946,8 @@ before starting its own, and F9 leaves the person clocked out.
   record flagged `workorderClosed`.
 - [ ] **F8 — The payroll clock.** Clock in → break start → break stop → clock
   out → submit, asserting `ACTIVE`, the open and closed break, `ENDED`, then
-  `SUBMITTED` with the submitted minutes.
+  `SUBMITTED` with the server-computed break and billable minutes (the client
+  sends none; backend #3394).
 - [ ] **F9 — Clock negatives.** A submitted session is not re-submitted (409);
   a second clock-in while one is open is a conflict (409).
 - [ ] **F10 — Timekeeping is the manager's.** Pay periods list for

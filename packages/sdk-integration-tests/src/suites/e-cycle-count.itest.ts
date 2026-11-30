@@ -785,7 +785,7 @@ describe('Suite E — cycle counting', () => {
       gainSku = await product('GL-GAIN');
       manualSku = await product('GL-MANUAL');
       costedScrapSku = await product('GL-SCRAP');
-      conflictSku = `ITEST-GL-${context.runId}-CONFLICT`;
+      conflictSku = await product('GL-CONFLICT');
 
       const costed = [lossSku, gainSku, manualSku, costedScrapSku];
       const receipt = await receivePriced(parts, personas.as('manager'), ctx, {
