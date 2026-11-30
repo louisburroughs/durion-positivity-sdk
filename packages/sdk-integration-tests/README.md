@@ -698,7 +698,9 @@ the middle of a suite:
 | --- | --- | --- |
 | `admin` | `full_access` / `users_and_security` | `admin.alpha` (TENANT), `marcus.webb` (TENANT) |
 | `advisor` | `service_desk` | `rachel.kim` (CLT-MAIN-001), `tyrone.williams` (CLT-SOUTH-001) |
-| `tech` | `shop_floor` | `kyle.brennan` (CLT-MAIN-001) and others |
+| `tech` | `shop_floor` | `kyle.brennan` (CORP-HQ-001) and others, each scoped to their own shop |
+| `tech2` | `shop_floor` | `james.rivera` (ATX-RIV-001): the site technician, linked to `technicianId` |
+| `tech3` | `shop_floor` | `deshawn.morris` (CLT-MAIN-001) by default: a peer-shop technician for the cross-shop refusal; setup claims it with a derived password, so it needs no env entry |
 | `manager` | `location_management` | `diana.rowe` (CLT-MAIN-001) |
 | `parts` | `stockroom_operations` | `gloria.mendez` (CLT-MAIN-001) |
 | `acct` | `customer_accounts` | `irene.torres` (CORP-HQ-001) |

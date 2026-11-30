@@ -1,7 +1,11 @@
+import { createHmac } from 'node:crypto';
+
 export type PersonaName =
   | 'admin'
   | 'advisor'
   | 'tech'
+  | 'tech2'
+  | 'tech3'
   | 'manager'
   | 'parts'
   | 'acct'
@@ -27,15 +31,35 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const PERSONA_ENV_PREFIX: Record<CredentialedPersona, string> = {
   advisor: 'ITEST_ADVISOR',
   tech: 'ITEST_TECH',
+  tech2: 'ITEST_TECH2',
+  tech3: 'ITEST_TECH3',
   manager: 'ITEST_MANAGER',
   parts: 'ITEST_PARTS',
   acct: 'ITEST_ACCT',
   controller: 'ITEST_CONTROLLER',
 };
 
-const ALL_PERSONAS: readonly PersonaName[] = ['admin', 'advisor', 'tech', 'manager', 'parts', 'acct', 'controller'];
+const ALL_PERSONAS: readonly PersonaName[] = ['admin', 'advisor', 'tech', 'tech2', 'tech3', 'manager', 'parts', 'acct', 'controller'];
 
 type EnvShape = Record<string, string | undefined>;
+
+/**
+ * The peer-shop technician (persona tech3) when ITEST_TECH3_USERNAME names none:
+ * a seeded shop_floor account staffed at CLT-MAIN-001, a shop outside the suite
+ * site's branch of the location tree, so the suite site is outside its scope.
+ */
+export const DEFAULT_PEER_SHOP_TECHNICIAN = 'deshawn.morris';
+
+/**
+ * The password global setup gives a seeded account it claims for the suite
+ * without one configured: derived from the shared starter, the tenant and the
+ * username, so every run arrives at the same one and nothing is stored. The
+ * suffix keeps all four character classes for the password policy.
+ */
+export function derivedAccountPassword(starterPassword: string, tenantSlug: string, username: string): string {
+  const digest = createHmac('sha256', starterPassword).update(`${tenantSlug}:${username}`).digest('base64url');
+  return `${digest.slice(0, 24)}-Tq7`;
+}
 
 /**
  * Environment contract for the integration suite (see
@@ -94,8 +118,18 @@ export class ItestConfig {
       if (configured) {
         return configured;
       }
+      // The site technician stands in for the general one: a run with only
+      // ITEST_TECH still drives technician steps as a technician.
+      if (persona === 'tech2') {
+        return this.credentialsFor('tech');
+      }
     }
     return this.admin;
+  }
+
+  /** Whether the persona has its own account rather than falling back to another. */
+  hasOwnAccount(persona: CredentialedPersona): boolean {
+    return this.personaCredentials[persona] !== undefined;
   }
 
   /**
@@ -162,6 +196,10 @@ export class ItestConfig {
         continue;
       }
       if (personaPass === undefined) {
+        // tech3 may name only its username: setup claims it with a derived password.
+        if (persona === 'tech3' && env['ITEST_SEED_PASSWORD']) {
+          continue;
+        }
         problems.push(`${prefix}_PASSWORD is required when ${prefix}_USERNAME is set`);
         continue;
       }
@@ -218,6 +256,18 @@ export class ItestConfig {
       );
     }
 
+    // The peer-shop technician needs no configured password: global setup claims
+    // the seeded account with the shared starter and a derived password. Only in
+    // role mode, so a single-credential run stays single-credential.
+    const starterPassword = env['ITEST_SEED_PASSWORD'] || undefined;
+    if (personaCredentials.tech3 === undefined && starterPassword && tenant && Object.keys(personaCredentials).length > 0) {
+      const peerUsername = env['ITEST_TECH3_USERNAME'] || DEFAULT_PEER_SHOP_TECHNICIAN;
+      personaCredentials.tech3 = {
+        username: peerUsername,
+        password: derivedAccountPassword(starterPassword, tenant.slug, peerUsername),
+      };
+    }
+
     return new ItestConfig(
       env['ITEST_BASE_URL'] ?? 'http://localhost:8080',
       { username: username as string, password: password as string },
@@ -226,7 +276,7 @@ export class ItestConfig {
       waitTimeoutMs ?? 30000,
       waitIntervalMs ?? 500,
       env['ITEST_STAGING_LOCATION_ID'] || undefined,
-      env['ITEST_SEED_PASSWORD'] || undefined,
+      starterPassword,
       tenant as TenantRef,
       platformTenant,
       platformCredentials,

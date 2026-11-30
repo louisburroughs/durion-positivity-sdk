@@ -134,7 +134,7 @@ describe('Suite D — receiving', () => {
     advisor = personas.as('advisor');
     manager = personas.as('manager');
     parts = personas.as('parts');
-    tech = personas.as('tech');
+    tech = personas.as('tech2');
     ctx = {
       runId: context.runId,
       // Seeded per suite, not per run: a shared seed makes every suite generate

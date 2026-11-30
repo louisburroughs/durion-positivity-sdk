@@ -418,7 +418,7 @@ describe('The accelerated year', () => {
     const personas = new Personas(ItestConfig.fromEnv());
     await personas.login();
     const { checked, violations } = await auditLaborSpans(
-      personas.as('tech'),
+      personas.as('tech2'),
       calendar,
       workorderIds,
       kindByWorkorderId,

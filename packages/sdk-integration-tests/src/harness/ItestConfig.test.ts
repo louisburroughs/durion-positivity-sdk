@@ -1,4 +1,4 @@
-import { ItestConfig } from './ItestConfig';
+import { DEFAULT_PEER_SHOP_TECHNICIAN, ItestConfig, derivedAccountPassword } from './ItestConfig';
 
 const baseEnv = {
   ITEST_USERNAME: 'admin-user',
@@ -174,6 +174,48 @@ describe('ItestConfig', () => {
       const config = ItestConfig.fromEnv({ ...baseEnv, ITEST_TECH_USERNAME: 't', ITEST_TECH_PASSWORD: 't' });
 
       expect(config.distinctAccounts().map((account) => account.persona)).toEqual(['admin', 'tech']);
+    });
+  });
+  describe('peer-shop technician (tech3)', () => {
+    const roleEnv = { ...baseEnv, ITEST_TECH_USERNAME: 'kyle', ITEST_TECH_PASSWORD: 'tech-pass' };
+
+    it('claims the default peer-shop technician with a derived password when a starter is set', () => {
+      const config = ItestConfig.fromEnv({ ...roleEnv, ITEST_SEED_PASSWORD: 'starter' });
+
+      expect(config.hasOwnAccount('tech3')).toBe(true);
+      expect(config.credentialsFor('tech3')).toEqual({
+        username: DEFAULT_PEER_SHOP_TECHNICIAN,
+        password: derivedAccountPassword('starter', 'alpha', DEFAULT_PEER_SHOP_TECHNICIAN),
+      });
+    });
+
+    it('takes a username alone and derives its password', () => {
+      const config = ItestConfig.fromEnv({ ...roleEnv, ITEST_SEED_PASSWORD: 'starter', ITEST_TECH3_USERNAME: 'carlos.ruiz' });
+
+      expect(config.credentialsFor('tech3')).toEqual({
+        username: 'carlos.ruiz',
+        password: derivedAccountPassword('starter', 'alpha', 'carlos.ruiz'),
+      });
+    });
+
+    it('has no account without a starter, and never turns a single-credential run into role mode', () => {
+      expect(ItestConfig.fromEnv({ ...roleEnv }).hasOwnAccount('tech3')).toBe(false);
+      const single = ItestConfig.fromEnv({ ...baseEnv, ITEST_SEED_PASSWORD: 'starter' });
+      expect(single.mode).toBe('single-credential');
+      expect(single.hasOwnAccount('tech3')).toBe(false);
+    });
+
+    it('derives a stable password with four character classes that never contains the username', () => {
+      const password = derivedAccountPassword('starter', 'alpha', 'deshawn.morris');
+
+      expect(password).toBe(derivedAccountPassword('starter', 'alpha', 'deshawn.morris'));
+      expect(password).not.toBe(derivedAccountPassword('starter', 'alpha', 'carlos.ruiz'));
+      expect(password).toHaveLength(28);
+      expect(password).toMatch(/[A-Z]/);
+      expect(password).toMatch(/[a-z]/);
+      expect(password).toMatch(/[0-9]/);
+      expect(password).toMatch(/[^A-Za-z0-9]/);
+      expect(password).not.toContain('deshawn');
     });
   });
 });

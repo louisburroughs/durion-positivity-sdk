@@ -113,7 +113,12 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   let advisor: DomainClients;
   let admin: DomainClients;
   let manager: DomainClients;
+  /** The site technician: staffed at the suite site and linked to technicianId. */
   let tech: DomainClients;
+  /** A technician login that is not technicianId's person (F8b). */
+  let otherTech: DomainClients;
+  /** Drives technicianId's payroll clock: the technician themself, or the admin when tech2 is unset. */
+  let clock: DomainClients;
 
   let customer: CreatedCustomer;
   let promoted: PromotedWorkorder;
@@ -193,7 +198,9 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     advisor = personas.as('advisor');
     admin = personas.as('admin');
     manager = personas.as('manager');
-    tech = personas.as('tech');
+    tech = personas.as('tech2');
+    otherTech = personas.as('tech');
+    clock = personas.hasOwnAccount('tech2') ? tech : admin;
     managerUserId = jwtClaim(manager.auth.getToken(), 'uid');
     ctx = {
       runId: context.runId,
@@ -632,15 +639,16 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   // The payroll clock is managed by the person themself or by a caller holding
   // people:timekeeping:approve — pos-people answers 403 "Only the person themself
   // or a caller holding people:timekeeping:approve may manage this work session"
-  // to anyone else. The suite's `tech` persona is a login linked to a *different*
-  // person than `technicianId` (see the role-mode limitations global setup
-  // reports), so it is the wrong caller for these, and the admin is the right
-  // one. F8b below pins the rule that makes this so.
+  // to anyone else. Technicians are location scoped, so the suite's technician
+  // is the site technician (ITEST_TECH2), a login staffed at the suite site and
+  // linked to `technicianId`: it clocks itself. Without ITEST_TECH2 the admin
+  // drives the clock instead. F8b below pins the rule with a technician login
+  // that is somebody else.
   it('F8 — the technician clocks in, takes a break, clocks out and submits the session', async () => {
-    await clockOutIfClockedIn(admin, technicianId);
+    await clockOutIfClockedIn(clock, technicianId);
 
     const started = await call('startWorkSession', () =>
-      admin.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
+      clock.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
     );
     workSessionId = started.sessionId;
     console.log(`[F8] session ${workSessionId} status=${started.status}`);
@@ -648,7 +656,7 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     expect(started.status).toBe('ACTIVE');
 
     const breakStarted = await call('startWorkSessionBreak', () =>
-      admin.people.workSessionsAPIApi.startWorkSessionBreak({
+      clock.people.workSessionsAPIApi.startWorkSessionBreak({
         idempotencyKey: crypto.randomUUID(),
         id: workSessionId,
         workSessionBreakStartRequest: { type: WorkSessionBreakStartRequestTypeEnum.Rest },
@@ -658,19 +666,19 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     expect(breakStarted.endedAt).toBeUndefined();
 
     const breakStopped = await call('stopWorkSessionBreak', () =>
-      admin.people.workSessionsAPIApi.stopWorkSessionBreak({ idempotencyKey: crypto.randomUUID(), id: workSessionId }),
+      clock.people.workSessionsAPIApi.stopWorkSessionBreak({ idempotencyKey: crypto.randomUUID(), id: workSessionId }),
     );
     expect(breakStopped.endedAt).toBeDefined();
 
     const ended = await call('stopWorkSession', () =>
-      admin.people.workSessionsAPIApi.stopWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
+      clock.people.workSessionsAPIApi.stopWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
     );
     console.log(`[F8] session ${workSessionId} -> ${ended.status}`);
     expect(ended.status).toBe('ENDED');
     expect(ended.endedAt).toBeDefined();
 
     const submitted = await call('submitWorkSession', () =>
-      admin.people.workSessionsAPIApi.submitWorkSession({
+      clock.people.workSessionsAPIApi.submitWorkSession({
         idempotencyKey: crypto.randomUUID(),
         id: workSessionId,
       }),
@@ -688,7 +696,7 @@ describe('Suite F — attendance approval and workorder time on task', () => {
 
   it('F9 — a session that is already submitted cannot be submitted again, and neither clock accepts a double start', async () => {
     const resubmitted = await expectHttpError(
-      admin.people.workSessionsAPIApi.submitWorkSession({
+      clock.people.workSessionsAPIApi.submitWorkSession({
         idempotencyKey: crypto.randomUUID(),
         id: workSessionId,
       }),
@@ -697,17 +705,17 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     console.log(`[F9] re-submitting a SUBMITTED session refused with HTTP ${resubmitted}`);
 
     const opened = await call('startWorkSession', () =>
-      admin.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
+      clock.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
     );
     const doubled = await expectHttpError(
-      admin.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
+      clock.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
       409,
     );
     console.log(`[F9] session ${opened.sessionId} open; a second clock-in refused with HTTP ${doubled}`);
 
     // Leave the person clocked out: the seeder's shift loop shares these
     // employees and a session left open outlives this run.
-    await clockOutIfClockedIn(admin, technicianId);
+    await clockOutIfClockedIn(clock, technicianId);
   }, 180_000);
 
   // pos-people restricts a work session to the person themself or a caller
@@ -716,7 +724,7 @@ describe('Suite F — attendance approval and workorder time on task', () => {
   // went unnoticed that the rule had arrived at all.
   itInRoleMode('F8b — a technician cannot open somebody else\'s payroll session', async () => {
     const status = await expectHttpError(
-      tech.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
+      otherTech.people.workSessionsAPIApi.startWorkSession({ idempotencyKey: crypto.randomUUID(), workSessionRequest: { personId: technicianId } }),
       403,
     );
     console.log(`[F8b] shop_floor refused another person's work session with HTTP ${status}`);

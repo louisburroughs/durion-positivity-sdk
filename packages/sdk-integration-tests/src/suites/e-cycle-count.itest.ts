@@ -113,7 +113,7 @@ describe('Suite E — cycle counting', () => {
     admin = personas.as('admin');
     seedVendorId = await ensureSeedVendor(admin.supplier.supplierVendorsApi);
     parts = personas.as('parts');
-    tech = personas.as('tech');
+    tech = personas.as('tech2');
     siteId = context.referenceCache.locationId;
     auditorId = context.referenceCache.employees.partsClerk;
 

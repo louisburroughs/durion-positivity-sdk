@@ -227,7 +227,7 @@ export class StarterActivation {
       }
 
       try {
-        await this.port.activate(username, starterPassword, credentials.password, tenantSlug);
+        await this.activate(username, starterPassword, credentials.password, tenantSlug);
       } catch (error) {
         const policyRefusal = await passwordPolicyRefusal(error);
         if (policyRefusal !== undefined) {
@@ -240,8 +240,9 @@ export class StarterActivation {
         }
         problems.push(
           `${persona}: "${username}" refused login, and the starter exchange was refused too ` +
-            `(${await formatError(error)}). Either the account was already claimed with a password other than ` +
-            `the configured one, or ITEST_SEED_PASSWORD / ALPHA_TENANT_SLUG is wrong. Each run adds a failed ` +
+            `(${await formatError(error)}), with ITEST_SEED_PASSWORD and with its own configured password as the ` +
+            `starter. Either the account was already claimed with a password other than the configured one, ` +
+            `or ALPHA_TENANT_SLUG is wrong. Each run adds a failed ` +
             `login, and 5 within 10 minutes locks the account`,
         );
         continue;
@@ -265,6 +266,25 @@ export class StarterActivation {
       throw new Error(`Starter activation failed:\n  - ${problems.join('\n  - ')}`);
     }
     return { activated, alreadyActive };
+  }
+
+  /**
+   * The exchange with the shared seed starter, then once with the account's own
+   * configured password as the starter. Accounts created after the seed (new
+   * employees, or a reseed that set each persona's starter to its own password)
+   * await activation with that starter rather than the shared one. Only an
+   * ACTIVATION_TOKEN_INVALID refusal is retried: anything else, a policy refusal
+   * above all, is the first attempt's answer.
+   */
+  private async activate(username: string, seedStarter: string, password: string, tenantSlug: string): Promise<void> {
+    try {
+      await this.port.activate(username, seedStarter, password, tenantSlug);
+    } catch (error) {
+      if (seedStarter === password || !(await isActivationTokenInvalid(error))) {
+        throw error;
+      }
+      await this.port.activate(username, password, password, tenantSlug);
+    }
   }
 }
 
@@ -317,6 +337,15 @@ const POLICY_CODE = 'PASSWORD_POLICY_VIOLATION';
  * for every other refusal. The body is read as formatError reads it, so a later
  * formatError still sees it.
  */
+/** Whether the exchange refused the starter itself: 401 ACTIVATION_TOKEN_INVALID. Reads the body as formatError does. */
+export async function isActivationTokenInvalid(error: unknown): Promise<boolean> {
+  if (httpStatusOf(error) !== 401) {
+    return false;
+  }
+  const text = await readErrorBody(error);
+  return text !== undefined && text.includes('ACTIVATION_TOKEN_INVALID');
+}
+
 export async function passwordPolicyRefusal(error: unknown): Promise<string | undefined> {
   if (httpStatusOf(error) !== 400) {
     return undefined;
