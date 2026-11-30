@@ -431,6 +431,7 @@ packages/sdk-integration-tests/
     d-receiving.accel.itest.ts      # copy
     e-cycle-count.accel.itest.ts    # copy + day-7 scheduling
     f-time-reporting.accel.itest.ts # copy + shift boundaries
+    g-register-sales.accel.itest.ts # copy + a session held overnight
     h-service-position.accel.itest.ts     # copy + occupancy across a boundary
     z-year-volume.accel.itest.ts    # NEW: the 365-day run and its ledger assertions
   src/runs/
@@ -555,7 +556,7 @@ scope for this task.
 | `assertNonAcceleratedBackend` | `assertAcceleratedBackend` |
 | real-date assertions on persisted timestamps | virtual-date assertions, tolerant of a boundary crossed mid-request |
 
-- [x] Copy and substitute all eight suites.
+- [x] Copy and substitute all nine suites (Suite G added 2026-11-30).
 - [x] Keep every role negative and every authorization assertion unchanged: both
   single-credential and role mode remain supported.
 - [x] Each copy exercises at least one virtual-day boundary, and
@@ -969,6 +970,7 @@ packages/sdk-integration-tests/
       d-receiving.itest.ts
       e-cycle-count.itest.ts
       f-time-reporting.itest.ts
+      g-register-sales.itest.ts
       h-service-position.itest.ts
 ```
 
@@ -1853,6 +1855,54 @@ creates, before work starts; status `ASSIGNED`), **C5** (second assign refused
 naming the current technician; reassign away and back) and a check after **C8**
 that completion freed that bay. Suite F puts its workorder on its own run bay
 before starting it and leaves it there (F never completes its workorder).
+
+## Task 13: Suite G — Register and Counter Sales
+
+The accelerated copy (`g-register-sales.accel.itest.ts`) opens the register only
+while the shop is open, and holds the session across a virtual day boundary
+before G9 counts the drawer the next open morning: the Z report's `openedAt`
+and the session's `closedAt` fall on different virtual days.
+
+The agent-QA daemon opens and closes every shop's register and rings up walk-in
+counter sales each day; no scripted suite covered them. Suite G does, on a
+terminal of the run's own (`ITEST-G-<runId>`), so it never meets a session a
+person or the daemon has open on a real counter, and every figure the X and Z
+reports show is the run's own.
+
+**Acting personas:** `advisor` (service desk) opens the register, rings up and
+tenders the sales, records the bank drop and closes; `manager` voids; `admin`
+reads the bootstrap catalog; `tech` is the role-mode negative.
+
+**What alpha does (2026-11-30).** A brand-new catalog product never reaches
+pos-order's SKU lookup (`400 ORDER_INVALID_SKU` after 30 s), so the sales use
+the bootstrap's seeded, priced products. A cart's `grandTotal` carries no tax
+until it is quoted or checked out; the walk-in tender has to cover the taxed
+total. A session with an order still in `PENDING_PAYMENT` cannot close
+(`409 SESSION_CLOSE_BLOCKED`).
+
+- [x] **G1** Open a session on the run's terminal: `OPEN`, the location, the
+  advisor as clerk; the terminal's current session is it; a second open →
+  409 `REGISTER_SESSION_CONFLICT`.
+- [x] **G2** (role mode) A technician cannot open a register → 403 `ORDER_FORBIDDEN`.
+- [x] **G3** Checkout of an empty cart → 422 `ORDER_UNPROCESSABLE`; with a line
+  but no customer → 422 `ORDER_CUSTOMER_REQUIRED`.
+- [x] **G4** A two-line walk-in cart quoted: `QUOTED`, grand total = subtotal −
+  discounts + tax; reopened to `DRAFT`; a tender one cent short →
+  422 `ORDER_WALK_IN_NOT_PAID_IN_FULL`.
+- [x] **G5** Checkout with the full tender → `PENDING_PAYMENT` with an invoice;
+  a cash tender above the total → balance 0 and `changeDue` = tendered − cash
+  due; the order reaches `COMPLETED` with `amountPaid` = the total; the same
+  `Idempotency-Key` replays the tender (same payment intent, no second payment).
+- [x] **G6** A sale checked out and then voided by the manager → `VOIDED`
+  (role mode: the advisor's void → 403 `ORDER_FORBIDDEN`); a tender on it →
+  409 `ORDER_INVALID_STATE_TRANSITION`.
+- [x] **G7** (role mode) The advisor cannot enter a manual price → 403 `ORDER_FORBIDDEN`.
+- [x] **G8** A bank drop is recorded; the X report shows the sale's cash, the
+  drop, theoretical cash = float + sale cash − drop, and the advisor's walk-in
+  order count.
+- [x] **G9** Closed on an exact count: `CLOSING`, then `CLOSED` with over/short
+  0; the Z report's counted cash and cash settlements agree; the terminal has
+  no current session.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 
