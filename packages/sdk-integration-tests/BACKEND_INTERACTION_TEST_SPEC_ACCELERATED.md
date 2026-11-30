@@ -436,6 +436,7 @@ packages/sdk-integration-tests/
     i-purchasing.accel.itest.ts     # copy + an approved order held overnight
     j-vendor-bills.accel.itest.ts   # copy + a matched bill approved the next day
     k-bank.accel.itest.ts           # copy + the statement entered the next morning
+    l-financial-statements.accel.itest.ts # copy + the books read the day after the entry
     z-year-volume.accel.itest.ts    # NEW: the 365-day run and its ledger assertions
   src/runs/
     acceleratedYear.ts              # NEW: the same day runner as a populate run
@@ -559,7 +560,7 @@ scope for this task.
 | `assertNonAcceleratedBackend` | `assertAcceleratedBackend` |
 | real-date assertions on persisted timestamps | virtual-date assertions, tolerant of a boundary crossed mid-request |
 
-- [x] Copy and substitute all twelve suites (Suites G, I, J and K added 2026-11-30).
+- [x] Copy and substitute all thirteen suites (Suites G, I, J, K and L added 2026-11-30).
 - [x] Keep every role negative and every authorization assertion unchanged: both
   single-credential and role mode remain supported.
 - [x] Each copy exercises at least one virtual-day boundary, and
@@ -978,6 +979,7 @@ packages/sdk-integration-tests/
       i-purchasing.itest.ts
       j-vendor-bills.itest.ts
       k-bank.itest.ts
+      l-financial-statements.itest.ts
 ```
 
 Framework decisions:
@@ -2041,6 +2043,40 @@ a `BANK_FEE` adjustment is signed negative.
   as a `BANK_FEE` adjustment → difference 0, nothing unexplained.
 - [x] **K8** Submitted by its preparer; the preparer's finalize is refused; the
   controller's → `FINALIZED`.
+
+## Task 17: Suite L — Journal Entries and Financial Statements
+
+The accelerated copy (`l-financial-statements.accel.itest.ts`) dates the entry on
+the virtual day it starts on and reads the statements the next virtual day, across
+a day boundary, over the period from the entry's month start to the reading day.
+
+The agent-QA daemon produces the month's financial pack and closes the period.
+Suite L posts a journal entry of the run's own and checks that the trial balance,
+income statement and balance sheet carry it exactly. It also reads the current
+period's close readiness and the hard lock date.
+
+Alpha is shared and its period is tenant-wide. Every figure asserted is therefore
+either an identity the statements owe whatever else posted (debits = credits,
+assets = liabilities + equity, net income = revenue − expenses) or one of the
+run's own two accounts, which nothing else touches. **The suite never closes a
+period:** closing alpha's month would stop every shop posting, and no guard was
+found that refuses closing a period that has not ended. The accelerated year run
+closes and reopens its virtual months (`monthEnd.ts`).
+
+**Acting personas:** `admin` creates the run's accounts; `controller` posts the
+entry and reads everything.
+
+- [x] **L1** An unbalanced entry (125.00 debit, 124.00 credit) → refused.
+- [x] **L2** A balanced entry on the run's expense and asset accounts: `DRAFT`,
+  then `POSTED`.
+- [x] **L3** The trial balance as of today is balanced (total debit = total
+  credit) and carries 125.00 on each run account.
+- [x] **L4** The month's income statement: net income = revenue − expenses; the
+  run's unmapped expense account lands on `IS_OTHER_EXPENSES` at 125.00.
+- [x] **L5** The balance sheet as of today: `balanced`, assets = liabilities +
+  equity.
+- [x] **L6** The current period is `OPEN`; its close readiness names it; any
+  hard lock date is on or before today.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 
