@@ -28,6 +28,10 @@ file is the operator's guide.
 | `f-time-reporting` | Labor sessions and timers, supervisor-only labor adjustment with its audit trail (and its arrival in pos-people's totals), the payroll clock, and attendance approval |
 | `g-register-sales` | Register session on the run's own terminal, walk-in counter sale through quote, checkout and cash tender (with change and replay), a manager's void, a bank drop, and the close with X and Z reports |
 | `h-service-position` | A workorder's bay / mobile unit / HOLD position and its technician: one open workorder per bay or unit, HOLD unbounded, the two assignments independent |
+| `i-purchasing` | A purchase order from draft through revision (expected version), approval, a partial receipt, a short-closed line and the close; a cancelled draft; the revise gate and the SKU-less line refusal |
+| `j-vendor-bills` | A delivery's bill from its goods-received event, the vendor invoice matched to it, the approval that posts it and the payment; reject, unmatched void and approved void; creator and approver separation of duties |
+| `k-bank` | On a bank account of the run's own: a register session's cash deposited (and reversed and redeposited), the bank's statement entered, and the account reconciled through auto-match, a fee adjustment, submit and a second person's finalize |
+| `l-financial-statements` | A journal entry on the run's own accounts (an unbalanced one refused), carried exactly by the trial balance, income statement drill-down and balance sheet, whose identities must hold; the period's close readiness and hard lock read (never closed) |
 
 Each of these has an accelerated copy under `src/suites-accelerated`
 (`*.accel.itest.ts`) that runs against a backend whose clock starts a year in the
@@ -816,6 +820,10 @@ src/
     c-workorder-execution.itest.ts                  d-receiving.itest.ts
     e-cycle-count.itest.ts                          f-time-reporting.itest.ts
     g-register-sales.itest.ts                       h-service-position.itest.ts
+    i-purchasing.itest.ts
+    j-vendor-bills.itest.ts
+    k-bank.itest.ts
+    l-financial-statements.itest.ts
 ```
 
 Suites receive the shared reference fixture through `ITEST_CONTEXT_FILE`,

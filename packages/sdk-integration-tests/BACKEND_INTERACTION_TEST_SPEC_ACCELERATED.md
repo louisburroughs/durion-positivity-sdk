@@ -433,6 +433,10 @@ packages/sdk-integration-tests/
     f-time-reporting.accel.itest.ts # copy + shift boundaries
     g-register-sales.accel.itest.ts # copy + a session held overnight
     h-service-position.accel.itest.ts     # copy + occupancy across a boundary
+    i-purchasing.accel.itest.ts     # copy + an approved order held overnight
+    j-vendor-bills.accel.itest.ts   # copy + a matched bill approved the next day
+    k-bank.accel.itest.ts           # copy + the statement entered the next morning
+    l-financial-statements.accel.itest.ts # copy + the books read the day after the entry
     z-year-volume.accel.itest.ts    # NEW: the 365-day run and its ledger assertions
   src/runs/
     acceleratedYear.ts              # NEW: the same day runner as a populate run
@@ -556,7 +560,7 @@ scope for this task.
 | `assertNonAcceleratedBackend` | `assertAcceleratedBackend` |
 | real-date assertions on persisted timestamps | virtual-date assertions, tolerant of a boundary crossed mid-request |
 
-- [x] Copy and substitute all nine suites (Suite G added 2026-11-30).
+- [x] Copy and substitute all thirteen suites (Suites G, I, J, K and L added 2026-11-30).
 - [x] Keep every role negative and every authorization assertion unchanged: both
   single-credential and role mode remain supported.
 - [x] Each copy exercises at least one virtual-day boundary, and
@@ -972,6 +976,10 @@ packages/sdk-integration-tests/
       f-time-reporting.itest.ts
       g-register-sales.itest.ts
       h-service-position.itest.ts
+      i-purchasing.itest.ts
+      j-vendor-bills.itest.ts
+      k-bank.itest.ts
+      l-financial-statements.itest.ts
 ```
 
 Framework decisions:
@@ -1904,6 +1912,172 @@ total. A session with an order still in `PENDING_PAYMENT` cannot close
 - [x] **G9** Closed on an exact count: `CLOSING`, then `CLOSED` with over/short
   0; the Z report's counted cash and cash settlements agree; the terminal has
   no current session.
+
+## Task 14: Suite I — Purchasing
+
+The accelerated copy (`i-purchasing.accel.itest.ts`) dates the orders from the
+virtual clock, purchases only while the shop is open, and holds the approved
+order across a virtual day boundary before I7 receives it.
+
+The agent-QA daemon raises, revises and receives purchase orders at every shop
+(stock-order, weekly-purchasing). Suite D covers receiving into stock; Suite I
+covers the order itself: the revise gate (backend #2632), the expected-version
+check (#2681), the line lifecycle (#2635) and the ex-tax open balance (#2633).
+
+**Acting personas:** `parts` raises, revises and receives; `manager` approves,
+short-closes, closes and cancels; `admin` creates the run's two catalog products
+and ensures the seed vendor.
+
+- [x] **I1** A two-line draft: `DRAFT`, subtotal = Σ quantity × unit cost, open
+  balance = the subtotal (ex-tax).
+- [x] **I2** A line with no `skuId` → 400 `VALIDATION_ERROR` (`lines[0].skuId`;
+  a 500 before backend #4124).
+- [x] **I3** Revised on the version read: version + 1, every line id replaced,
+  the subtotal recomputed; a revision built on the old version →
+  409 `PURCHASE_ORDER_VERSION_CONFLICT` naming the order.
+- [x] **I4** (role mode) The parts clerk cannot approve → 403.
+- [x] **I5** An approval on an older version → 409
+  `PURCHASE_ORDER_VERSION_CONFLICT`; on the current one → `APPROVED`.
+- [x] **I6** Approved with nothing received: a revision is allowed and the order
+  stays `APPROVED`.
+- [x] **I7** A partial receipt on line 1 → `PARTIALLY_RECEIVED`, the balance down
+  by the received value, the line's received and open quantities; a revision →
+  409 `PURCHASE_ORDER_INVALID_STATE`.
+- [x] **I8** Short-closing part of line 1 → its cancelled and open quantities,
+  still `PARTIALLY_RECEIVED`; short-closing more than is open → 409; closing the
+  order → `CLOSED`, balance 0, every line open 0; a revision → 409.
+- [x] **I9** A cancelled draft → `CANCELLED`; approving it → 409
+  `PURCHASE_ORDER_INVALID_STATE`.
+
+## Task 15: Suite J — Vendor Bills and AP Payments
+
+The accelerated copy (`j-vendor-bills.accel.itest.ts`) dates the goods-received
+and invoice events from the virtual clock, starts with the shop, and holds the
+matched bill across a virtual day boundary before J5 approves it.
+
+The agent-QA daemon's vendor-bills and weekly-ap-run scenarios read the payables
+every day but have never reached a decision (they run out of budget first), so
+nothing exercised a bill from delivery to payment. Suite J does.
+
+`createAccountingClient` exposed only five of the accounting APIs; it now also
+hands out the vendor-bill, AP payment, AP approval policy, bank account, bank
+statement, bank reconciliation, bank deposit, bank transaction and cash position
+APIs.
+
+**Acting personas** follow the starter roles. Only `controller`
+(`finance_books_and_close`) holds the AP approvals; `admin` (`full_access`) is the
+second person AP needs: it records and matches the bills and pays them. Alpha's AP
+policy refuses a creator's approval and an approver's payment, and its clerk limit
+is 0, so every bill is `OVER_LIMIT`, which the controller's `approve_over_limit`
+covers. `acct` (`customer_accounts`) holds no AP permission.
+
+**What alpha does (2026-11-30).** Every AP payment answers
+`500 PAYMENT_GATEWAY_FAILURE` and is left `GATEWAY_PENDING` with no allocation:
+alpha's compose defaults `PAYMENT_GATEWAY_PROVIDER` to `stripe`, which has no
+working key there. J7 is marked `it.failing` until alpha runs a gateway that
+answers (`local`, backend #2642; filed as #4343). A bill's `billDate` reads five hours after the
+`receivedDate` sent.
+
+- [x] **J1** A delivery received (PO, ASN, priced receipt), then its bill from the
+  goods-received event: `PENDING_RECEIPT_MATCH`, channel `GOODS_RECEIPT`, total =
+  quantity × price; `MATCHED_TO_DELIVERY` FAIL `INVOICE_NOT_MATCHED`; the
+  origin event id finds the same bill.
+- [x] **J2** Approving it before an invoice → 409 `AP_BILL_NOT_APPROVABLE`
+  (the status guard answers before `AP_BILL_AWAITING_INVOICE`).
+- [x] **J3** The vendor's invoice matches it: HIGH confidence within tolerance,
+  `AWAITING_APPROVAL`, submitted by `SYSTEM`, tier `OVER_LIMIT`, the bill number
+  is the invoice reference.
+- [x] **J4** The recorder cannot approve: `APPROVE` offered with `allowed = false`,
+  `AP_BILL_SELF_APPROVAL`; the call → 403 `AP_BILL_SELF_APPROVAL`.
+- [x] **J5** The controller approves: `APPROVED`, approved by a `PERSON`, a journal
+  entry posted, the whole amount open.
+- [x] **J6** The approver's payment → 403 `AP_PAYMENT_SELF_APPROVED_BILL`; the bill
+  stays open.
+- [ ] **J7** Another person pays it and the bill is settled (`it.failing` on alpha:
+  the AP gateway).
+- [x] **J8** A matched bill rejected → `REJECTED`, nothing posted; approving it →
+  409 `AP_BILL_NOT_APPROVABLE`.
+- [x] **J9** A receipt no invoice will match, voided → `VOIDED`, nothing posted.
+- [x] **J10** An approved, unpaid bill voided → `VOIDED` with a reversal reference.
+
+## Task 16: Suite K — Bank Deposits, Statements and Reconciliation
+
+The accelerated copy (`k-bank.accel.itest.ts`) counts every business date from
+the virtual day it starts on, runs the register with the shop, and enters the
+bank's statement the next virtual morning, across a day boundary.
+
+The agent-QA daemon deposits the week's drawer cash, enters a bank statement and
+reconciles it every week. Suite K does the same on a bank account of the run's
+own, a reconcilable `BANK_CASH` GL account with a bank profile and an opening
+balance, so the reconciliation sees only the run's entries. Alpha's shared Cash
+account carries every shop's traffic, and no statement could be written for it.
+
+**Acting personas:** `admin` creates the account, enters the statement and
+prepares the reconciliation; `controller` records and reverses the deposits and
+finalizes; `advisor` runs the register that produces the cash.
+
+**What alpha does (2026-11-30).** GL account codes are `####-###` digits; a code
+that breaks the pattern is refused as "accountCode is required". The deposit and
+opening-balance endpoints declare no response schema (the client types them
+`object`). An account's first statement needs a `gapAcknowledgement`; amounts
+beyond two decimals are refused (`AMOUNT_PRECISION_EXCEEDS_CURRENCY`); a
+reconciliation starts from a committed statement (an account with no bank feed);
+a `BANK_FEE` adjustment is signed negative.
+
+- [x] **K1** The run's bank account: `ASSET` / `BANK_CASH`, reconcilable, active;
+  its profile; an opening balance of 1,000.00 posted (statement = book balance).
+- [x] **K2** A register session on the run's terminal: one walk-in cash sale,
+  dropped in full, closed on an exact count (over/short 0); pos-accounting lists
+  the session as undeposited.
+- [x] **K3** The session deposited to the run account: `RECORDED`, amount =
+  expected cash = the sale's cash, clearing net 0, a journal entry; a second
+  deposit of it → 409 `DEPOSIT_SESSION_ALREADY_DEPOSITED`.
+- [x] **K4** The deposit reversed → `REVERSED`; the session is deposited again
+  under a new deposit id.
+- [x] **K5** A statement whose lines miss its closing balance by 1.00 → refused;
+  the true one (the deposit, a 12.50 service charge) → `COMMITTED`, 2 bank
+  transactions.
+- [x] **K6** The reconciliation opens with difference −12.50; auto-match proposes
+  the deposit (`EXACT_AMOUNT`, `REFERENCE_MATCH`); accepted, the ledger side is
+  fully explained and one bank line remains.
+- [x] **K7** Submitting now → 422 `RECONCILIATION_NOT_BALANCED`; the charge booked
+  as a `BANK_FEE` adjustment → difference 0, nothing unexplained.
+- [x] **K8** Submitted by its preparer; the preparer's finalize is refused; the
+  controller's → `FINALIZED`.
+
+## Task 17: Suite L — Journal Entries and Financial Statements
+
+The accelerated copy (`l-financial-statements.accel.itest.ts`) dates the entry on
+the virtual day it starts on and reads the statements the next virtual day, across
+a day boundary, over the period from the entry's month start to the reading day.
+
+The agent-QA daemon produces the month's financial pack and closes the period.
+Suite L posts a journal entry of the run's own and checks that the trial balance,
+income statement and balance sheet carry it exactly. It also reads the current
+period's close readiness and the hard lock date.
+
+Alpha is shared and its period is tenant-wide. Every figure asserted is therefore
+either an identity the statements owe whatever else posted (debits = credits,
+assets = liabilities + equity, net income = revenue − expenses) or one of the
+run's own two accounts, which nothing else touches. **The suite never closes a
+period:** closing alpha's month would stop every shop posting, and no guard was
+found that refuses closing a period that has not ended. The accelerated year run
+closes and reopens its virtual months (`monthEnd.ts`).
+
+**Acting personas:** `admin` creates the run's accounts; `controller` posts the
+entry and reads everything.
+
+- [x] **L1** An unbalanced entry (125.00 debit, 124.00 credit) → refused.
+- [x] **L2** A balanced entry on the run's expense and asset accounts: `DRAFT`,
+  then `POSTED`.
+- [x] **L3** The trial balance as of today is balanced (total debit = total
+  credit) and carries 125.00 on each run account.
+- [x] **L4** The month's income statement: net income = revenue − expenses; the
+  run's unmapped expense account lands on `IS_OTHER_EXPENSES` at 125.00.
+- [x] **L5** The balance sheet as of today: `balanced`, assets = liabilities +
+  equity.
+- [x] **L6** The current period is `OPEN`; its close readiness names it; any
+  hard lock date is on or before today.
 
 ## Suites A-D: what alpha actually does (2026-08-23)
 
