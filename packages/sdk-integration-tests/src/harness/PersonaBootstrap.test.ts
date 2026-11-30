@@ -95,6 +95,7 @@ function fakeSecurity(
 
 function fakePeople(
   outcomes: Record<string, LinkOutcome | Error> = {},
+  ownPersons: Record<string, string> = {},
 ): PersonaPeoplePort & { calls: Array<{ username: string; personId: string }> } {
   const calls: Array<{ username: string; personId: string }> = [];
   return {
@@ -104,6 +105,7 @@ function fakePeople(
       const outcome = outcomes[username] ?? 'created';
       return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome);
     },
+    personIdForUsername: (username) => Promise.resolve(ownPersons[username]),
   };
 }
 
@@ -366,6 +368,40 @@ describe('PersonaBootstrap.linkPersons', () => {
     expect(result.limitations[0]).toContain('500 Internal Server Error');
   });
 
+  describe('the site technician (tech2)', () => {
+    const TECH2_ENV = { ...BASE_ENV, ITEST_TECH2_USERNAME: 'james.rivera', ITEST_TECH2_PASSWORD: 'tech2-pw' };
+
+    it('makes its own person the first technician and links the login to it', async () => {
+      const employees = { ...EMPLOYEES, technicians: ['person-tech-1', 'person-tech-2'] };
+      const people = fakePeople({}, { 'james.rivera': 'PERSON-TECH-2' });
+      const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_ENV), fakeSecurity([]), people);
+
+      const result = await bootstrap.linkPersons(employees);
+
+      expect(employees.technicians).toEqual(['person-tech-2', 'person-tech-1']);
+      expect(people.calls).toEqual([{ username: 'james.rivera', personId: 'person-tech-2' }]);
+      expect(result.limitations).toEqual([]);
+    });
+
+    it('reports a login whose person is not a suite-site technician and leaves the order alone', async () => {
+      const employees = { ...EMPLOYEES, technicians: ['person-tech-1', 'person-tech-2'] };
+      const people = fakePeople({}, { 'james.rivera': 'person-elsewhere' });
+      const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_ENV), fakeSecurity([]), people);
+
+      const result = await bootstrap.linkPersons(employees);
+
+      expect(employees.technicians).toEqual(['person-tech-1', 'person-tech-2']);
+      expect(result.limitations[0]).toContain('not a technician staffed at ATX-RIV-001');
+    });
+
+    it('stands in with the general technician when it has no account of its own', () => {
+      const config = ItestConfig.fromEnv({ ...BASE_ENV, ITEST_TECH_USERNAME: 'kyle.brennan', ITEST_TECH_PASSWORD: 'tech-pw' });
+
+      expect(config.credentialsFor('tech2').username).toBe('kyle.brennan');
+      expect(config.hasOwnAccount('tech2')).toBe(false);
+    });
+  });
+
   it('reports an empty employee bucket rather than linking to undefined', async () => {
     const people = fakePeople();
     const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(ROLE_ENV), fakeSecurity([]), people);
@@ -482,6 +518,21 @@ describe('PersonaBootstrap.verifyAndProvision: the suite site', () => {
     expect(security.calls.findLocationIdByCode).toEqual([SUITE_SITE_CODE]);
     // The authorities are read after the widening, from a fresh token.
     expect(result.verified).toEqual(['manager=diana.rowe', 'controller=margaret.olsen']);
+  });
+
+  it('never widens a technician: technicians are location scoped to their own shop', async () => {
+    const techEnv = { ...BASE_ENV, ITEST_TECH_USERNAME: 'kyle.brennan', ITEST_TECH_PASSWORD: 'tech-pw' };
+    const security = fakeSecurity([{ id: 'u-t', username: 'kyle.brennan', roles: ['shop_floor'] }], {
+      permissions: { 'kyle.brennan': [...REQUIRED_AUTHORITIES.tech] },
+      locationIds: { [SUITE_SITE_CODE]: 'site-1' },
+      held: { 'u-t': [located('shop_floor', 'corp-hq')] },
+    });
+    const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(techEnv), security, fakePeople());
+
+    const result = await bootstrap.verifyAndProvision();
+
+    expect(security.calls.assignUserRole).toEqual([]);
+    expect(result.verified).toEqual(['tech=kyle.brennan']);
   });
 
   it('reports a widening the backend refuses against the persona', async () => {

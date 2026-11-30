@@ -129,7 +129,7 @@ describe('Suite H — service position and technician assignment', () => {
     admin = personas.as('admin');
     advisor = personas.as('advisor');
     manager = personas.as('manager');
-    tech = personas.as('tech');
+    tech = personas.as('tech2');
     ctx = {
       runId: context.runId,
       random: new SeederRandom(seedFromRunId(`${context.runId}:h-service-position`)),

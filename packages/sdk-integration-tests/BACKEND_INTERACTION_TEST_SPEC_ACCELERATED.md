@@ -1183,8 +1183,10 @@ authorities per step (all held by SERVICE_ADVISOR): A1 `appointments:create`
 OR `shop:schedule:edit`; A2 `appointments:view` OR `shop:schedule:view`; A3
 `appointments:reschedule`; A4 `appointments:cancel`; A5
 `workorder:estimate:create` (enforced since #1436). Role-mode negatives:
-`tech` attempts A1's `createAppointment` → rejected; `tech` attempts A5's
-bridge → rejected (no `workorder:estimate:create`).
+`tech` attempts A1's `createAppointment` → rejected. The shop_floor role
+bridges (2026-11 design): `tech2` (the suite site's technician) bridges an
+appointment, and `tech3` (staffed at CLT-MAIN-001) is refused the same bridge
+at the suite site with 403, because technicians are location scoped.
 
 - [x] **A1 — Book an appointment.** Create a fresh person account + vehicle via
   builders. `createAppointment` with `crmCustomerId`, `crmVehicleId`,
@@ -1232,7 +1234,8 @@ SERVICE_ADVISOR):
 `workorder:estimate:calculate`, `workorder:estimate:submit`,
 `workorder:estimate:approve`, `workorder:estimate:decline`,
 `workorder:estimate:promote`; B7's detail read is authenticated-only.
-Role-mode negative: `tech` attempts B5's `approveEstimate` → rejected.
+Role-mode check: `tech2` records a customer's `SIGNATURE` approval, which
+the shop_floor role may do (2026-11 design).
 
 - [x] **B1 — Create a draft estimate.** For a fresh party/vehicle:
   `createEstimate` with the seeder's field shape (`customerId`, `vehicleId`,
@@ -1293,8 +1296,8 @@ picks and consumption (C6, `inventory:pick_list:view`/`execute`,
 `invoice:finalize` alone suffices; the class-level `invoice:manage` does not
 apply to finalize). `acct` (ACCOUNT_MANAGER) submits the payment event (C9,
 `accounting:events:submit`). In role mode the labor entries from C3/C4 must
-be attributed to the `tech` user. Role-mode negatives: `tech` attempts
-`completeWorkorder` → rejected; `advisor` attempts `startTimer` → rejected.
+be attributed to the `tech` user. Role-mode checks: `tech2` may complete a workorder (2026-11 design), so its
+attempt on the already-completed one is refused on state, not permission; `advisor` attempts `startTimer` → rejected.
 
 - [x] **C1 — Approve the workorder.** Signature payload as in the seeder.
   Assert approved status via `getWorkorderDetail`.
@@ -2277,11 +2280,24 @@ seeded-account mapping:
 | Persona | Role | Seeded users |
 | --- | --- | --- |
 | `advisor` | SERVICE_ADVISOR | `rachel.kim`, `tyrone.williams` |
-| `tech` | TECHNICIAN | `kyle.brennan`, `deshawn.morris`, `carlos.ruiz`, `amber.nguyen`, `eddie.vasquez`, `priya.patel`, `james.okafor` |
+| `tech` | TECHNICIAN (`shop_floor`, location scoped) | `kyle.brennan` (CORP-HQ-001), `deshawn.morris` and `carlos.ruiz` (CLT-MAIN-001), `amber.nguyen` and `eddie.vasquez` (CLT-SOUTH-001), `priya.patel` and `james.okafor` (CLT-NORTH-001) |
+| `tech2` | TECHNICIAN at the suite site | `james.rivera` (ATX-RIV-001), linked to `technicianId` |
+| `tech3` | TECHNICIAN at a peer shop | `deshawn.morris` (CLT-MAIN-001) by default; `ITEST_TECH3_USERNAME` names another |
+
 | `manager` | LOCATION_MANAGER | `diana.rowe` |
 | `acct` | ACCOUNT_MANAGER | `irene.torres` |
 | `parts` | INVENTORY_LEAD | `gloria.mendez` |
 | `admin` | SYSTEM_ADMINISTRATOR | `marcus.webb` (also `admin.alpha` from the reference seed) |
+
+Technician permissions are location scoped: each technician holds `shop_floor`
+only at the shop they are staffed at (as of 2026-11-30, read from alpha's
+staffing and role assignments). The suite site's technician is `tech2`.
+`tech3` is a technician from a peer shop, outside the suite site's branch of
+the location tree; `tech` cannot play that part because CORP-HQ-001 is the
+root of the tree, so an HQ scope reaches every shop. `tech3` needs no password
+in the env file: global setup claims the seeded account with the shared starter
+(`ITEST_SEED_PASSWORD`) and a password derived from the starter, tenant and
+username, so every run arrives at the same one.
 
 Operators point the `ITEST_<PERSONA>_*` variables at these usernames with
 the shared operational password.

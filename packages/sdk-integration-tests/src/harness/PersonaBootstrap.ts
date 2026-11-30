@@ -38,11 +38,16 @@ import type {
 const PERSONA_ROLE: Record<CredentialedPersona, string> = {
   advisor: 'service_desk',
   tech: 'shop_floor',
+  tech2: 'shop_floor',
+  tech3: 'shop_floor',
   manager: 'location_management',
   parts: 'stockroom_operations',
   acct: 'customer_accounts',
   controller: 'finance_books_and_close',
 };
+
+/** Personas that keep their own shop's scope: setup never widens them to the suite site. */
+const TECHNICIAN_PERSONAS: ReadonlySet<CredentialedPersona> = new Set(['tech', 'tech2', 'tech3']);
 
 /**
  * The site every suite works at: the SDK seeder's reference location, which
@@ -130,6 +135,8 @@ const REQUIRED_AUTHORITIES: Record<CredentialedPersona, readonly string[]> = {
   // capability flag enforced different codes, and granted the conformant name to
   // the technician role (today's shop_floor). The generated OperationalContextApi asks for it by that name.
   tech: ['workorder:workorder:start', 'workorder:labor:add', 'workorder:parts:consume'],
+  tech2: ['workorder:workorder:start', 'workorder:labor:add', 'workorder:parts:consume'],
+  tech3: ['workorder:workorder:start', 'workorder:labor:add', 'workorder:parts:consume'],
   manager: [
     'workorder:workorder:approve',
     'workorder:workorder:complete',
@@ -186,6 +193,9 @@ const PERSONA_EMPLOYEE: Partial<Record<CredentialedPersona, (refs: EmployeeRefs)
   {
     advisor: (refs) => refs.serviceWriters[0],
     tech: (refs) => refs.technicians[0],
+    // linkPersons first moves tech2's own person to the front when it is one of
+    // the suite site's technicians, so this is the login's own person.
+    tech2: (refs) => refs.technicians[0],
     manager: (refs) => refs.manager,
     parts: (refs) => refs.partsClerk,
   };
@@ -233,6 +243,8 @@ export interface PersonaSecurityPort {
 
 export interface PersonaPeoplePort {
   linkUserToPerson(username: string, personId: string): Promise<LinkOutcome>;
+  /** The person a login is already linked to, or undefined when it has no link. */
+  personIdForUsername(username: string): Promise<string | undefined>;
 }
 
 export interface PersonaBootstrapResult {
@@ -310,8 +322,13 @@ export class PersonaBootstrap {
       // CLT-MAIN-001, ...), while every suite works at SUITE_SITE_CODE, so
       // without this each location-checked call in a role-mode run is refused.
       // Widen, never narrow: the seed's locations stay held.
+      //
+      // Technicians are the exception: they are location scoped by design and
+      // hold shop_floor only where they are staffed. The suite's technician is
+      // tech2, one staffed at the suite site; tech stays at its own shop and is
+      // the "technician from another shop" the suites expect to be refused.
       try {
-        const plan = planSiteScope(
+        const plan = TECHNICIAN_PERSONAS.has(persona) ? undefined : planSiteScope(
           PERSONA_ROLE[persona],
           await this.security.listRoleAssignments(user.id),
           await this.suiteSiteId(),
@@ -402,6 +419,27 @@ export class PersonaBootstrap {
   async linkPersons(employees: EmployeeRefs): Promise<Pick<PersonaBootstrapResult, 'links' | 'limitations'>> {
     const links: string[] = [];
     const limitations: string[] = [];
+
+    // Technicians are location scoped: the site technician (tech2) is a real
+    // technician staffed at the suite site, already linked to their own person.
+    // Putting that person first makes it every suite's technicianId, so the
+    // login and the person whose labor and clock the suites drive are one.
+    if (this.config.hasOwnAccount('tech2')) {
+      const username = this.config.credentialsFor('tech2').username;
+      try {
+        const own = await this.people.personIdForUsername(username);
+        const index = own ? employees.technicians.findIndex((id) => id.toLowerCase() === own.toLowerCase()) : -1;
+        if (index > 0) {
+          employees.technicians.unshift(...employees.technicians.splice(index, 1));
+        } else if (index < 0) {
+          limitations.push(
+            `tech2 (${username}) is ${own ? `person ${own}, not` : 'linked to no person, so not'} a technician staffed at ${SUITE_SITE_CODE}; technician steps will not be the login's own`,
+          );
+        }
+      } catch (error) {
+        limitations.push(`tech2 (${username}): could not read its linked person (${describe(error)})`);
+      }
+    }
 
     for (const persona of this.personas()) {
       const username = this.config.credentialsFor(persona).username;
@@ -585,6 +623,18 @@ export function createPersonaPorts(adminAuth: SeederAuth, tenantSlug?: string): 
           const status = (error as { response?: Response } | undefined)?.response?.status;
           if (status === 409) {
             return 'linked-elsewhere';
+          }
+          throw error;
+        }
+      },
+      async personIdForUsername(username: string): Promise<string | undefined> {
+        try {
+          const person = await peopleContact.userPersonLinkingApi.getPersonByUsername({ username });
+          return person.id;
+        } catch (error) {
+          const status = (error as { response?: Response } | undefined)?.response?.status;
+          if (status === 404) {
+            return undefined;
           }
           throw error;
         }

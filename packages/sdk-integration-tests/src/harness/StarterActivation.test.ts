@@ -1,4 +1,4 @@
-import { ItestConfig } from './ItestConfig';
+import { ItestConfig, derivedAccountPassword } from './ItestConfig';
 import {
   StarterActivation,
   type LoginOutcome,
@@ -20,7 +20,16 @@ const ROLE_ENV = {
   ITEST_TECH_PASSWORD: 'Tech-Passphrase-2',
   ITEST_PARTS_USERNAME: 'gloria.mendez',
   ITEST_PARTS_PASSWORD: 'Parts-Passphrase-3',
+  // tech3 shares the tech account here so each test sees the same set of
+  // logins; the derived peer-shop technician has its own test below.
+  ITEST_TECH3_USERNAME: 'kyle.brennan',
+  ITEST_TECH3_PASSWORD: 'Tech-Passphrase-2',
 };
+
+/** An error shaped like the generated client's ResponseError. */
+const httpError = (status: number, body: object) => ({
+  response: new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+});
 
 /**
  * A fake auth service: accounts listed in `awaiting` refuse login with
@@ -34,6 +43,8 @@ function fakePort(options: {
   stuck?: string[];
   /** Accounts already claimed with a different password: login is refused and so is the exchange. */
   claimed?: string[];
+  /** Accounts whose starter is their own configured password (new employees): the shared starter is refused with a 401. */
+  ownStarter?: string[];
   /** The published policy; defaults to the backend's 12..64, no mixed classes. */
   policy?: PasswordPolicy;
   /** When set, the capabilities read fails with it. */
@@ -72,7 +83,11 @@ function fakePort(options: {
       if (options.activationFailure !== undefined) {
         return Promise.reject(options.activationFailure);
       }
-      if (options.claimed?.includes(username) || starterPassword !== (options.starterPassword ?? 'starter-pw')) {
+      if (options.ownStarter?.includes(username)) {
+        if (starterPassword !== newPassword) {
+          return Promise.reject(httpError(401, { code: 'ACTIVATION_TOKEN_INVALID', status: 401 }));
+        }
+      } else if (options.claimed?.includes(username) || starterPassword !== (options.starterPassword ?? 'starter-pw')) {
         return Promise.reject(new Error('401 ACTIVATION_TOKEN_INVALID'));
       }
       if (!options.stuck?.includes(username)) {
@@ -104,6 +119,35 @@ describe('StarterActivation', () => {
     expect(port.activations).toEqual([
       { username: 'kyle.brennan', starterPassword: 'starter-pw', newPassword: 'Tech-Passphrase-2' },
       { username: 'gloria.mendez', starterPassword: 'starter-pw', newPassword: 'Parts-Passphrase-3' },
+    ]);
+  });
+
+  it('claims the peer-shop technician with the shared starter and its derived password', async () => {
+    const env: Record<string, string | undefined> = { ...ROLE_ENV, ITEST_TECH3_USERNAME: undefined, ITEST_TECH3_PASSWORD: undefined };
+    const port = fakePort({ awaiting: ['deshawn.morris'] });
+
+    const result = await new StarterActivation(ItestConfig.fromEnv(env), port).run();
+
+    expect(result.activated).toEqual(['tech3=deshawn.morris']);
+    expect(port.activations).toEqual([
+      {
+        username: 'deshawn.morris',
+        starterPassword: 'starter-pw',
+        newPassword: derivedAccountPassword('starter-pw', 'alpha', 'deshawn.morris'),
+      },
+    ]);
+  });
+
+  it('retries once with the account\'s own password as starter when the shared starter is refused', async () => {
+    const port = fakePort({ awaiting: ['kyle.brennan'], ownStarter: ['kyle.brennan'] });
+    const activation = new StarterActivation(ItestConfig.fromEnv({ ...ROLE_ENV }), port);
+
+    const result = await activation.run();
+
+    expect(result.activated).toEqual(['tech=kyle.brennan']);
+    expect(port.activations).toEqual([
+      { username: 'kyle.brennan', starterPassword: 'starter-pw', newPassword: 'Tech-Passphrase-2' },
+      { username: 'kyle.brennan', starterPassword: 'Tech-Passphrase-2', newPassword: 'Tech-Passphrase-2' },
     ]);
   });
 
@@ -271,10 +315,6 @@ describe('StarterActivation', () => {
   });
 
   describe('exchange refusals', () => {
-    const httpError = (status: number, body: object) => ({
-      response: new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
-    });
-
     it('reports a 400 PASSWORD_POLICY_VIOLATION as a policy refusal with the server message', async () => {
       const port = fakePort({
         awaiting: ['kyle.brennan'],

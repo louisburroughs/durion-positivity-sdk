@@ -61,6 +61,8 @@ describe('Suite A — appointments', () => {
   let advisor: DomainClients;
   let admin: DomainClients;
   let tech: DomainClients;
+  /** The peer-shop technician (tech3, CLT-MAIN-001): its shop_floor scope does not reach the suite site. tech (CORP-HQ-001) cannot stand in: HQ is the root of the location tree, so its scope reaches every shop. */
+  let otherTech: DomainClients;
   let customer: { partyId: string; fullName: string };
   let vehicleId: string;
   let serviceRequestIds: string[];
@@ -206,7 +208,8 @@ describe('Suite A — appointments', () => {
     await personas.login();
     advisor = personas.as('advisor');
     admin = personas.as('admin');
-    tech = personas.as('tech');
+    tech = personas.as('tech2');
+    otherTech = personas.as('tech3');
     await assertTechniciansStaffed(openedAt);
     ctx = {
       runId: context.runId,
@@ -410,6 +413,31 @@ describe('Suite A — appointments', () => {
   describe('role-mode negatives', () => {
     itInRoleMode('a technician cannot book an appointment', async () => {
       await expectHttpError(bookAppointment(tech), 401, 403);
+    });
+
+    // Technicians are location scoped: shop_floor reaches only the shop the
+    // technician is staffed at, and the bridge is gated on the body's locationId.
+    // The same call the site technician makes below is refused to one from
+    // another shop.
+    itInRoleMode('a technician from another shop cannot bridge an appointment at the suite site', async () => {
+      if (!personas.hasOwnAccount('tech3')) {
+        console.log('[A] skipped: no peer-shop technician (tech3 needs ITEST_SEED_PASSWORD or ITEST_TECH3_*)');
+        return;
+      }
+      const appointment = await bookAppointment(advisor);
+      const status = await expectHttpError(
+        otherTech.workorder.estimatesFromAppointmentsApi.createEstimateFromAppointment({
+          idempotencyKey: crypto.randomUUID(),
+          createEstimateFromAppointmentRequest: {
+            appointmentId: appointment.appointmentId,
+            customerId: customer.partyId,
+            vehicleId,
+            locationId: context.referenceCache.locationId,
+          },
+        }),
+        403,
+      );
+      console.log(`[A] a technician from another shop refused the bridge with HTTP ${status}`);
     });
 
     // The shop-floor role writes up the work it finds, so bridging an appointment

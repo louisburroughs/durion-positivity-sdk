@@ -68,12 +68,19 @@ export class Personas {
     return this.config.mode === 'role';
   }
 
+  /** Whether the persona logs in with its own account rather than a stand-in's. */
+  hasOwnAccount(persona: Exclude<PersonaName, 'admin'>): boolean {
+    return this.config.hasOwnAccount(persona);
+  }
+
   /** Logs in every distinct identity. Call once per suite file (beforeAll). */
   async login(): Promise<void> {
     const personas: PersonaName[] = [
       'admin',
       'advisor',
       'tech',
+      'tech2',
+      'tech3',
       'manager',
       'parts',
       'acct',
