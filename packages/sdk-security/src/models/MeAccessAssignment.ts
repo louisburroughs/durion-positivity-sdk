@@ -33,7 +33,7 @@ export interface MeAccessAssignment {
      */
     assignmentId: string;
     /**
-     * Exclusive end of the assignment's effective window; null when it has no end
+     * Exclusive end of the assignment's effective window, as a UTC instant; null when it has no end
      * @type {Date}
      * @memberof MeAccessAssignment
      */
