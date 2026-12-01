@@ -27,13 +27,13 @@ import {
  */
 export interface RoleAssignmentRequest {
     /**
-     * Exclusive end of the effective window
+     * Exclusive end of the effective window, as an ISO-8601 date-time; a value without a zone offset is read as UTC. Null or omitted leaves the window open-ended
      * @type {Date}
      * @memberof RoleAssignmentRequest
      */
     effectiveEndDate?: Date;
     /**
-     * Inclusive start of the effective window
+     * Inclusive start of the effective window, as an ISO-8601 date-time; a value without a zone offset is read as UTC. Defaults to the current time
      * @type {Date}
      * @memberof RoleAssignmentRequest
      */
