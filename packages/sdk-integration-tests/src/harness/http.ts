@@ -343,6 +343,20 @@ export async function call<T>(description: string, attempt: () => Promise<T>): P
 }
 
 /**
+ * `call` for a write that names a location created moments earlier.
+ *
+ * pos-inventory places a location in the caller's scope through its replica of
+ * the location tree, fed by Kafka about a second behind pos-location. Until the
+ * new bin arrives, the gate answers 503 STORAGE_LOCATION_REPLICATION_PENDING
+ * with Retry-After (durion-positivity-backend#4409). That answer is retried
+ * here; every other failure, a 403 included, is raised at once, as `call`
+ * raises it.
+ */
+export async function callWhenReplicated<T>(description: string, attempt: () => Promise<T>): Promise<T> {
+  return call(description, () => retryWhileReplicating(attempt, { markers: [], description }));
+}
+
+/**
  * Every item of a paged listing, driven by the page count the backend reports.
  *
  * `totalPages`, not "stop at a short page under some bound". A loop that stops at

@@ -24,7 +24,7 @@ import {
   wallDate,
 } from '../harness/accounting';
 import { createCatalogProduct, readNumber, readString, seedFromRunId } from '../harness/builders';
-import { call, expectHttpError, formatError, isHttpStatus } from '../harness/http';
+import { call, callWhenReplicated, expectHttpError, formatError, isHttpStatus } from '../harness/http';
 import { readOnHand } from '../harness/availability';
 import { ItestConfig } from '../harness/ItestConfig';
 import { loadContext, type ItestContext } from '../harness/ItestContext';
@@ -294,7 +294,7 @@ describe('Suite E — cycle counting', () => {
   }, 120_000);
 
   it('E8 — the parts clerk raises the adjustment, which needs a manager tier', async () => {
-    const adjustment = await call('createCycleCountAdjustment', () =>
+    const adjustment = await callWhenReplicated('createCycleCountAdjustment', () =>
       parts.inventory.cycleCountAdjustmentsApi.createCycleCountAdjustment({
         createAdjustmentRequest: {
           taskId: varianceTaskId,
@@ -538,7 +538,7 @@ describe('Suite E — cycle counting', () => {
     };
 
     it('E14 — a write-off posts and carries the ledger entry that moved the stock', async () => {
-      const created = await call('createScrap', () =>
+      const created = await callWhenReplicated('createScrap', () =>
         parts.inventory.scrapsApi.createScrap({
           createScrapRequest: {
             stockItemId: scrapSku,
@@ -633,7 +633,7 @@ describe('Suite E — cycle counting', () => {
     }, 120_000);
 
     it('E17 — a rejected write-off leaves the shelf alone', async () => {
-      const created = await call('createScrap', () =>
+      const created = await callWhenReplicated('createScrap', () =>
         parts.inventory.scrapsApi.createScrap({
           createScrapRequest: {
             stockItemId: scrapSku,
@@ -815,7 +815,7 @@ describe('Suite E — cycle counting', () => {
 
     /** Raises and approves a task-less count adjustment where the costed stock is, returning it settled. */
     const countAndApprove = async (sku: string, counted: number) => {
-      const created = await call('createCycleCountAdjustment', () =>
+      const created = await callWhenReplicated('createCycleCountAdjustment', () =>
         parts.inventory.cycleCountAdjustmentsApi.createCycleCountAdjustment({
           createAdjustmentRequest: {
             stockItemId: sku,
@@ -993,7 +993,7 @@ describe('Suite E — cycle counting', () => {
       );
       expect(counted.taskStatus).toBe('COUNTED_PENDING_REVIEW');
 
-      const created = await call('createCycleCountAdjustment', () =>
+      const created = await callWhenReplicated('createCycleCountAdjustment', () =>
         parts.inventory.cycleCountAdjustmentsApi.createCycleCountAdjustment({
           createAdjustmentRequest: {
             taskId,
@@ -1080,7 +1080,7 @@ describe('Suite E — cycle counting', () => {
     }, 180_000);
 
     it('E26 — a costed write-off posts Dr shrinkage / Cr inventory, exactly once', async () => {
-      const created = await call('createScrap', () =>
+      const created = await callWhenReplicated('createScrap', () =>
         parts.inventory.scrapsApi.createScrap({
           createScrapRequest: {
             stockItemId: costedScrapSku,
