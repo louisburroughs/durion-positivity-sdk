@@ -96,6 +96,8 @@ function fakeSecurity(
 function fakePeople(
   outcomes: Record<string, LinkOutcome | Error> = {},
   ownPersons: Record<string, string> = {},
+  /** Active staffing by person id, as `locationId:JOB_ROLE`; an Error fails the read. */
+  staffing: Record<string, string[] | Error> = {},
 ): PersonaPeoplePort & { calls: Array<{ username: string; personId: string }> } {
   const calls: Array<{ username: string; personId: string }> = [];
   return {
@@ -106,6 +108,10 @@ function fakePeople(
       return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome);
     },
     personIdForUsername: (username) => Promise.resolve(ownPersons[username]),
+    isStaffedAt: (personId, locationId, jobRoleCode) => {
+      const held = staffing[personId] ?? [];
+      return held instanceof Error ? Promise.reject(held) : Promise.resolve(held.includes(`${locationId}:${jobRoleCode}`));
+    },
   };
 }
 
@@ -430,6 +436,72 @@ describe('PersonaBootstrap.linkPersons', () => {
 
       expect(employees.technicians).toEqual(['person-tech-1', 'person-tech-2']);
       expect(result.limitations[0]).toContain('not a technician staffed at ATX-RIV-001');
+    });
+
+    describe('a person staffed at the suite site outside the seeded employees', () => {
+      const TECH2_GINA = { ...BASE_ENV, ITEST_TECH2_USERNAME: 'gina.vaughn', ITEST_TECH2_PASSWORD: 'tech2-pw' };
+      const site = fakeSecurity([], { locationIds: { [SUITE_SITE_CODE]: 'site-uuid-1' } });
+
+      it('makes a technician staffed there the first technician, without relinking', async () => {
+        const employees = { ...EMPLOYEES, technicians: ['person-tech-1', 'person-tech-2'] };
+        const people = fakePeople({}, { 'gina.vaughn': 'person-gina' }, { 'person-gina': ['site-uuid-1:TECHNICIAN'] });
+        const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_GINA), site, people);
+
+        const result = await bootstrap.linkPersons(employees);
+
+        expect(employees.technicians).toEqual(['person-gina', 'person-tech-1', 'person-tech-2']);
+        expect(people.calls).toEqual([]);
+        expect(result.limitations).toEqual([]);
+      });
+
+      it('makes a manager staffed there the manager', async () => {
+        const employees = { ...EMPLOYEES };
+        const people = fakePeople({}, { 'diana.rowe': 'person-diana' }, { 'person-diana': ['site-uuid-1:MANAGER'] });
+        const env = { ...ROLE_ENV, ITEST_MANAGER_USERNAME: 'diana.rowe', ITEST_MANAGER_PASSWORD: 'manager-pw' };
+        const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(env), site, people);
+
+        const result = await bootstrap.linkPersons(employees);
+
+        expect(employees.manager).toBe('person-diana');
+        expect(result.limitations.join('\n')).not.toContain('manager (diana.rowe)');
+      });
+
+      it('still reports a technician staffed at another site, or in another job there', async () => {
+        const employees = { ...EMPLOYEES, technicians: ['person-tech-1'] };
+        const people = fakePeople(
+          {},
+          { 'gina.vaughn': 'person-gina' },
+          { 'person-gina': ['site-uuid-2:TECHNICIAN', 'site-uuid-1:SERVICE_WRITER'] },
+        );
+        const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_GINA), site, people);
+
+        const result = await bootstrap.linkPersons(employees);
+
+        expect(employees.technicians).toEqual(['person-tech-1']);
+        expect(result.limitations[0]).toContain('tech2 (gina.vaughn) is person person-gina, not a technician staffed at ATX-RIV-001');
+      });
+
+      it('reports a staffing read that fails and leaves the order alone', async () => {
+        const employees = { ...EMPLOYEES, technicians: ['person-tech-1'] };
+        const people = fakePeople({}, { 'gina.vaughn': 'person-gina' }, { 'person-gina': new Error('503 Service Unavailable') });
+        const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_GINA), site, people);
+
+        const result = await bootstrap.linkPersons(employees);
+
+        expect(employees.technicians).toEqual(['person-tech-1']);
+        expect(result.limitations[0]).toContain('could not read the staffing of person person-gina');
+      });
+
+      it('treats a suite site that does not exist yet as staffing nobody', async () => {
+        const employees = { ...EMPLOYEES, technicians: ['person-tech-1'] };
+        const people = fakePeople({}, { 'gina.vaughn': 'person-gina' }, { 'person-gina': ['site-uuid-1:TECHNICIAN'] });
+        const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_GINA), fakeSecurity([]), people);
+
+        const result = await bootstrap.linkPersons(employees);
+
+        expect(employees.technicians).toEqual(['person-tech-1']);
+        expect(result.limitations[0]).toContain('not a technician staffed at ATX-RIV-001');
+      });
     });
 
     it('stands in with the general technician when it has no account of its own', () => {

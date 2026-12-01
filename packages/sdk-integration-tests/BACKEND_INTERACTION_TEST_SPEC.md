@@ -1629,7 +1629,7 @@ seeded-account mapping:
 | --- | --- | --- |
 | `advisor` | SERVICE_ADVISOR | `rachel.kim`, `tyrone.williams` |
 | `tech` | TECHNICIAN (`shop_floor`, location scoped) | `kyle.brennan` (CORP-HQ-001), `deshawn.morris` and `carlos.ruiz` (CLT-MAIN-001), `amber.nguyen` and `eddie.vasquez` (CLT-SOUTH-001), `priya.patel` and `james.okafor` (CLT-NORTH-001) |
-| `tech2` | TECHNICIAN at the suite site | `james.rivera` (ATX-RIV-001), linked to `technicianId` |
+| `tech2` | TECHNICIAN at the suite site | `gina.vaughn` (ATX-RIV-001), linked to `technicianId` |
 | `tech3` | TECHNICIAN at a peer shop | `deshawn.morris` (CLT-MAIN-001) by default; `ITEST_TECH3_USERNAME` names another |
 
 | `manager` | LOCATION_MANAGER | `diana.rowe` |
