@@ -1,4 +1,4 @@
-import { call, expectApiError, formatError, retryWhileReplicating, withSiteScope } from './http';
+import { call, callWhenReplicated, expectApiError, formatError, retryWhileReplicating, withSiteScope } from './http';
 
 /** The shape the generated clients throw: a ResponseError carrying the Response. */
 const rejection = (status: number, body: unknown): Promise<never> =>
@@ -254,5 +254,28 @@ describe('retryWhileReplicating', () => {
     await expect(
       retryWhileReplicating(attempt, { markers: [], description: 'booking', timeoutMs: 20, pollMs: 5 }),
     ).rejects.toThrow(/booking never became consistent/);
+  });
+});
+
+describe('callWhenReplicated', () => {
+  it('retries the scope gate\'s 503 STORAGE_LOCATION_REPLICATION_PENDING until the bin arrives', async () => {
+    let calls = 0;
+    const attempt = jest.fn(() =>
+      calls++ === 0
+        ? rejection(503, { code: 'STORAGE_LOCATION_REPLICATION_PENDING', message: 'not in the replica yet' })
+        : Promise.resolve('scrapped'),
+    );
+
+    await expect(callWhenReplicated('createScrap', attempt)).resolves.toBe('scrapped');
+    expect(attempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('raises a 403 at once, with its status intact', async () => {
+    const attempt = jest.fn(() => rejection(403, { code: 'LOCATION_SCOPE_DENIED' }));
+
+    await expect(callWhenReplicated('createScrap', attempt)).rejects.toThrow(
+      /^createScrap failed: HTTP 403: \{"code":"LOCATION_SCOPE_DENIED"\}$/,
+    );
+    expect(attempt).toHaveBeenCalledTimes(1);
   });
 });
