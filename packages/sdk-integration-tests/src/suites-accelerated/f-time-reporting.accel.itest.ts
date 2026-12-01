@@ -687,10 +687,15 @@ describe('Suite F — attendance approval and workorder time on task', () => {
     expect(submitted.status).toBe('SUBMITTED');
     // The server computes both figures from the session and ignores any the
     // client sends (backend #3394): whole minutes, fractions truncated.
-    const minutes = (from?: Date, to?: Date) => Math.floor((to!.getTime() - from!.getTime()) / 60_000);
-    const breakMinutes = minutes(breakStopped.startedAt, breakStopped.endedAt);
-    expect(submitted.breakMinutes).toBe(breakMinutes);
-    expect(submitted.billableMinutes).toBe(Math.max(0, minutes(submitted.startedAt, submitted.endedAt) - breakMinutes));
+    // Billable is the whole minutes of (elapsed - breaks), not whole elapsed
+    // minus whole break minutes: the two differ by one whenever the dropped
+    // fractions add up past a minute, which the accelerated clock makes common.
+    const millis = (from?: Date, to?: Date) => to!.getTime() - from!.getTime();
+    const breakMillis = millis(breakStopped.startedAt, breakStopped.endedAt);
+    expect(submitted.breakMinutes).toBe(Math.floor(breakMillis / 60_000));
+    expect(submitted.billableMinutes).toBe(
+      Math.max(0, Math.floor((millis(submitted.startedAt, submitted.endedAt) - breakMillis) / 60_000)),
+    );
     expect(submitted.submittedAt).toBeDefined();
   }, 240_000);
 
