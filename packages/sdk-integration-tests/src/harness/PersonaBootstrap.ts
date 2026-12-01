@@ -181,24 +181,26 @@ const REQUIRED_AUTHORITIES: Record<CredentialedPersona, readonly string[]> = {
 };
 
 /**
- * Personas whose login should point at the matching seeded employee, so labor
- * and assignment views attribute to a real person record.
+ * The suite-site staff bucket each persona's own person should come from, so
+ * labor and assignment views attribute to the login's own person record.
  *
- * `acct` and `controller` are absent on purpose: PeopleBootstrap seeds
- * technicians, service writers, a manager and a parts clerk, and no accounting
- * employee, so there is nothing to link either of them to. That is reported as
- * a limitation, not a failure.
+ * Personas are real seeded accounts already linked to their own people. Setup
+ * never relinks one: when its person is in the bucket it goes first (the
+ * suites read the first entry), and when it is not, the persona is not staff
+ * of that kind at the suite site and that is reported.
+ *
+ * Absent on purpose: `tech` and `tech3` are technicians staffed at other shops
+ * (technicians are location scoped), and `acct` and `controller` have no
+ * matching bucket because PeopleBootstrap seeds no accounting employee.
  */
-const PERSONA_EMPLOYEE: Partial<Record<CredentialedPersona, (refs: EmployeeRefs) => string | undefined>> =
-  {
-    advisor: (refs) => refs.serviceWriters[0],
-    tech: (refs) => refs.technicians[0],
-    // linkPersons first moves tech2's own person to the front when it is one of
-    // the suite site's technicians, so this is the login's own person.
-    tech2: (refs) => refs.technicians[0],
-    manager: (refs) => refs.manager,
-    parts: (refs) => refs.partsClerk,
-  };
+const PERSONA_STAFF: Partial<
+  Record<CredentialedPersona, { kind: string; bucket: 'technicians' | 'serviceWriters' | 'manager' | 'partsClerk' }>
+> = {
+  advisor: { kind: 'service writer', bucket: 'serviceWriters' },
+  tech2: { kind: 'technician', bucket: 'technicians' },
+  manager: { kind: 'manager', bucket: 'manager' },
+  parts: { kind: 'parts clerk', bucket: 'partsClerk' },
+};
 
 export interface UserSummary {
   id: string;
@@ -409,54 +411,60 @@ export class PersonaBootstrap {
   }
 
   /**
-   * Step 4: point each persona's login at the matching seeded employee.
+   * Step 4: line each persona's own person up with the suite site's staff.
    *
-   * Runs after the reference bootstrap, which is what creates the employees.
-   * Never fatal: a persona already linked to a different person is a fact about
-   * the environment, not a broken run, and the affected assertions are the
-   * labor-attribution ones rather than the whole suite.
+   * Runs after the reference bootstrap, which is what reads the employees.
+   * A persona already linked to its own person keeps that link; only a login
+   * linked to no person is linked to the first employee of its bucket. Never
+   * fatal: a persona that is not staff of its kind at the suite site is a fact
+   * about the environment, and the affected assertions are the attribution
+   * ones rather than the whole suite.
    */
   async linkPersons(employees: EmployeeRefs): Promise<Pick<PersonaBootstrapResult, 'links' | 'limitations'>> {
     const links: string[] = [];
     const limitations: string[] = [];
 
-    // Technicians are location scoped: the site technician (tech2) is a real
-    // technician staffed at the suite site, already linked to their own person.
-    // Putting that person first makes it every suite's technicianId, so the
-    // login and the person whose labor and clock the suites drive are one.
-    if (this.config.hasOwnAccount('tech2')) {
-      const username = this.config.credentialsFor('tech2').username;
-      try {
-        const own = await this.people.personIdForUsername(username);
-        const index = own ? employees.technicians.findIndex((id) => id.toLowerCase() === own.toLowerCase()) : -1;
-        if (index > 0) {
-          employees.technicians.unshift(...employees.technicians.splice(index, 1));
-        } else if (index < 0) {
-          limitations.push(
-            `tech2 (${username}) is ${own ? `person ${own}, not` : 'linked to no person, so not'} a technician staffed at ${SUITE_SITE_CODE}; technician steps will not be the login's own`,
-          );
-        }
-      } catch (error) {
-        limitations.push(`tech2 (${username}): could not read its linked person (${describe(error)})`);
-      }
-    }
-
     for (const persona of this.personas()) {
       const username = this.config.credentialsFor(persona).username;
-      const pick = PERSONA_EMPLOYEE[persona];
-      if (!pick) {
-        limitations.push(
-          `${persona} (${username}) has no seeded employee to link to, so labor attributed to it has no person record`,
-        );
+
+      let own: string | undefined;
+      try {
+        own = await this.people.personIdForUsername(username);
+      } catch (error) {
+        limitations.push(`${persona} (${username}): could not read its linked person (${describe(error)})`);
         continue;
       }
 
-      const personId = pick(employees);
-      if (!personId) {
+      const staff = PERSONA_STAFF[persona];
+      if (!staff) {
+        if (!own) {
+          limitations.push(
+            `${persona} (${username}) is linked to no person, so labor attributed to it has no person record`,
+          );
+        }
+        continue;
+      }
+
+      const bucket = employees[staff.bucket];
+      const candidates = (Array.isArray(bucket) ? bucket : [bucket]).filter((id) => !!id);
+      if (candidates.length === 0) {
         limitations.push(`${persona} (${username}): the reference bootstrap produced no employee to link`);
         continue;
       }
 
+      if (own) {
+        const index = candidates.findIndex((id) => id.toLowerCase() === own.toLowerCase());
+        if (index < 0) {
+          limitations.push(
+            `${persona} (${username}) is person ${own}, not a ${staff.kind} staffed at ${SUITE_SITE_CODE}; suites attribute its steps to employee ${candidates[0]}`,
+          );
+        } else if (index > 0 && Array.isArray(bucket)) {
+          bucket.unshift(...bucket.splice(bucket.indexOf(candidates[index]), 1));
+        }
+        continue;
+      }
+
+      const personId = candidates[0];
       try {
         const outcome = await this.people.linkUserToPerson(username, personId);
         if (outcome === 'linked-elsewhere') {

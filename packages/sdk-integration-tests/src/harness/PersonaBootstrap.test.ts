@@ -329,11 +329,49 @@ describe('PersonaBootstrap.linkPersons', () => {
     expect(people.calls).toEqual(
       expect.arrayContaining([
         { username: 'rachel.kim', personId: 'person-writer-1' },
-        { username: 'kyle.brennan', personId: 'person-tech-1' },
         { username: 'diana.rowe', personId: 'person-manager' },
         { username: 'gloria.mendez', personId: 'person-parts' },
       ]),
     );
+    // tech is staffed at another shop: it is never linked to a suite-site technician.
+    expect(people.calls.map((c) => c.username)).not.toContain('kyle.brennan');
+  });
+
+  it('keeps a persona already linked to its own person and puts that person first', async () => {
+    const env = { ...ROLE_ENV, ITEST_ADVISOR_USERNAME: 'rachel.kim', ITEST_ADVISOR_PASSWORD: 'advisor-pw' };
+    const employees = { ...EMPLOYEES, serviceWriters: ['person-writer-1', 'person-writer-2'] };
+    const people = fakePeople({}, { 'rachel.kim': 'PERSON-WRITER-2', 'gloria.mendez': 'person-parts' });
+    const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(env), fakeSecurity([]), people);
+
+    const result = await bootstrap.linkPersons(employees);
+
+    expect(people.calls).toEqual([]);
+    expect(employees.serviceWriters).toEqual(['person-writer-2', 'person-writer-1']);
+    expect(result.limitations).toEqual([]);
+  });
+
+  it('never relinks a persona whose own person is not suite-site staff, and says so', async () => {
+    const env = { ...ROLE_ENV, ITEST_MANAGER_USERNAME: 'diana.rowe', ITEST_MANAGER_PASSWORD: 'manager-pw' };
+    const people = fakePeople({}, { 'diana.rowe': 'person-hq', 'gloria.mendez': 'person-parts' });
+    const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(env), fakeSecurity([]), people);
+
+    const result = await bootstrap.linkPersons(EMPLOYEES);
+
+    expect(people.calls).toEqual([]);
+    expect(result.limitations).toEqual([
+      'manager (diana.rowe) is person person-hq, not a manager staffed at ATX-RIV-001; suites attribute its steps to employee person-manager',
+    ]);
+  });
+
+  it('reports nothing for an off-site technician linked to its own person', async () => {
+    const env = { ...BASE_ENV, ITEST_TECH_USERNAME: 'kyle.brennan', ITEST_TECH_PASSWORD: 'tech-pw' };
+    const people = fakePeople({}, { 'kyle.brennan': 'person-hq-tech' });
+    const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(env), fakeSecurity([]), people);
+
+    const result = await bootstrap.linkPersons(EMPLOYEES);
+
+    expect(people.calls).toEqual([]);
+    expect(result.limitations).toEqual([]);
   });
 
   it('records a persona with no seeded employee as a limitation', async () => {
@@ -345,7 +383,7 @@ describe('PersonaBootstrap.linkPersons', () => {
 
     expect(people.calls).toEqual([]);
     expect(result.limitations).toEqual([
-      'acct (irene.torres) has no seeded employee to link to, so labor attributed to it has no person record',
+      'acct (irene.torres) is linked to no person, so labor attributed to it has no person record',
     ]);
   });
 
@@ -371,7 +409,7 @@ describe('PersonaBootstrap.linkPersons', () => {
   describe('the site technician (tech2)', () => {
     const TECH2_ENV = { ...BASE_ENV, ITEST_TECH2_USERNAME: 'james.rivera', ITEST_TECH2_PASSWORD: 'tech2-pw' };
 
-    it('makes its own person the first technician and links the login to it', async () => {
+    it('makes its own person the first technician without relinking the login', async () => {
       const employees = { ...EMPLOYEES, technicians: ['person-tech-1', 'person-tech-2'] };
       const people = fakePeople({}, { 'james.rivera': 'PERSON-TECH-2' });
       const bootstrap = new PersonaBootstrap(ItestConfig.fromEnv(TECH2_ENV), fakeSecurity([]), people);
@@ -379,7 +417,7 @@ describe('PersonaBootstrap.linkPersons', () => {
       const result = await bootstrap.linkPersons(employees);
 
       expect(employees.technicians).toEqual(['person-tech-2', 'person-tech-1']);
-      expect(people.calls).toEqual([{ username: 'james.rivera', personId: 'person-tech-2' }]);
+      expect(people.calls).toEqual([]);
       expect(result.limitations).toEqual([]);
     });
 
