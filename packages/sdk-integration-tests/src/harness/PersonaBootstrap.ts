@@ -3,6 +3,7 @@
 // this module is reached from there. By package name these would resolve
 // through node_modules to whatever was last built into dist.
 import { createLocationClient } from '../../../sdk-location/src';
+import { createPeopleClient, StaffingAssignmentResponseStatusEnum } from '../../../sdk-people/src';
 import { createPeopleContactClient } from '../../../sdk-people-contact/src';
 import { AssignmentScopeRequestKindEnum, createSecurityClient } from '../../../sdk-security/src';
 import type { EmployeeRefs, SeederAuth } from '../../../sdk-seeder/src/lib';
@@ -186,20 +187,27 @@ const REQUIRED_AUTHORITIES: Record<CredentialedPersona, readonly string[]> = {
  *
  * Personas are real seeded accounts already linked to their own people. Setup
  * never relinks one: when its person is in the bucket it goes first (the
- * suites read the first entry), and when it is not, the persona is not staff
- * of that kind at the suite site and that is reported.
+ * suites read the first entry). The buckets hold only the employees
+ * PeopleBootstrap seeds, so a person outside them is then looked up in
+ * pos-people: one with an active `jobRole` staffing at the suite site is
+ * staff all the same (the alpha fixture staffs gina.vaughn, EMP-0026, as an
+ * ATX-RIV-001 technician) and goes first too. Only a person staffed neither
+ * way is reported.
  *
  * Absent on purpose: `tech` and `tech3` are technicians staffed at other shops
  * (technicians are location scoped), and `acct` and `controller` have no
  * matching bucket because PeopleBootstrap seeds no accounting employee.
  */
 const PERSONA_STAFF: Partial<
-  Record<CredentialedPersona, { kind: string; bucket: 'technicians' | 'serviceWriters' | 'manager' | 'partsClerk' }>
+  Record<
+    CredentialedPersona,
+    { kind: string; bucket: 'technicians' | 'serviceWriters' | 'manager' | 'partsClerk'; jobRole: string }
+  >
 > = {
-  advisor: { kind: 'service writer', bucket: 'serviceWriters' },
-  tech2: { kind: 'technician', bucket: 'technicians' },
-  manager: { kind: 'manager', bucket: 'manager' },
-  parts: { kind: 'parts clerk', bucket: 'partsClerk' },
+  advisor: { kind: 'service writer', bucket: 'serviceWriters', jobRole: 'SERVICE_WRITER' },
+  tech2: { kind: 'technician', bucket: 'technicians', jobRole: 'TECHNICIAN' },
+  manager: { kind: 'manager', bucket: 'manager', jobRole: 'MANAGER' },
+  parts: { kind: 'parts clerk', bucket: 'partsClerk', jobRole: 'PARTS_CLERK' },
 };
 
 export interface UserSummary {
@@ -247,6 +255,8 @@ export interface PersonaPeoplePort {
   linkUserToPerson(username: string, personId: string): Promise<LinkOutcome>;
   /** The person a login is already linked to, or undefined when it has no link. */
   personIdForUsername(username: string): Promise<string | undefined>;
+  /** Whether the person holds an active staffing assignment with this job role code at the location. */
+  isStaffedAt(personId: string, locationId: string, jobRoleCode: string): Promise<boolean>;
 }
 
 export interface PersonaBootstrapResult {
@@ -454,12 +464,24 @@ export class PersonaBootstrap {
 
       if (own) {
         const index = candidates.findIndex((id) => id.toLowerCase() === own.toLowerCase());
-        if (index < 0) {
-          limitations.push(
-            `${persona} (${username}) is person ${own}, not a ${staff.kind} staffed at ${SUITE_SITE_CODE}; suites attribute its steps to employee ${candidates[0]}`,
-          );
-        } else if (index > 0 && Array.isArray(bucket)) {
+        if (index > 0 && Array.isArray(bucket)) {
           bucket.unshift(...bucket.splice(bucket.indexOf(candidates[index]), 1));
+        } else if (index < 0) {
+          const staffed = await this.staffedAtSuiteSite(own, staff.jobRole).catch((error: unknown) => {
+            limitations.push(`${persona} (${username}): could not read the staffing of person ${own} (${describe(error)})`);
+            return undefined;
+          });
+          if (staffed) {
+            if (Array.isArray(bucket)) {
+              bucket.unshift(own);
+            } else {
+              employees[staff.bucket as 'manager' | 'partsClerk'] = own;
+            }
+          } else if (staffed === false) {
+            limitations.push(
+              `${persona} (${username}) is person ${own}, not a ${staff.kind} staffed at ${SUITE_SITE_CODE}; suites attribute its steps to employee ${candidates[0]}`,
+            );
+          }
         }
         continue;
       }
@@ -480,6 +502,12 @@ export class PersonaBootstrap {
     }
 
     return { links, limitations };
+  }
+
+  /** Whether the person is staffed in this job role at the suite site, per pos-people. */
+  private async staffedAtSuiteSite(personId: string, jobRoleCode: string): Promise<boolean> {
+    const siteId = await this.suiteSiteId();
+    return siteId ? this.people.isStaffedAt(personId, siteId, jobRoleCode) : false;
   }
 }
 
@@ -556,6 +584,7 @@ export function createPersonaPorts(adminAuth: SeederAuth, tenantSlug?: string): 
   const securityClient = createSecurityClient(adminAuth.buildSdkConfig('security-service'));
   const locationClient = createLocationClient(adminAuth.buildSdkConfig('location'));
   const peopleContact = createPeopleContactClient(adminAuth.buildSdkConfig('people-contact'));
+  const peopleClient = createPeopleClient(adminAuth.buildSdkConfig('people'));
 
   return {
     security: {
@@ -634,6 +663,15 @@ export function createPersonaPorts(adminAuth: SeederAuth, tenantSlug?: string): 
           }
           throw error;
         }
+      },
+      async isStaffedAt(personId: string, locationId: string, jobRoleCode: string): Promise<boolean> {
+        const assignments = await peopleClient.peopleStaffingAssignmentsApi.listStaffingAssignments({ personId });
+        return assignments.some(
+          (assignment) =>
+            assignment.status === StaffingAssignmentResponseStatusEnum.Active &&
+            assignment.locationId.toLowerCase() === locationId.toLowerCase() &&
+            assignment.jobRole.code === jobRoleCode,
+        );
       },
       async personIdForUsername(username: string): Promise<string | undefined> {
         try {
