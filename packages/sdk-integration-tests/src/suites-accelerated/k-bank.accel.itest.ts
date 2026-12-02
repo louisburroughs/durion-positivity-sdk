@@ -206,6 +206,16 @@ describe('Suite K — bank deposits, statements and reconciliation', () => {
       }),
     );
     sessionCash = tender.cashDue ?? Number.NaN;
+    // The tender reaches the drawer at once (backend #4463), but the order
+    // completes only when the settled payment fact arrives; until then the
+    // session refuses to close with SESSION_CLOSE_BLOCKED (PENDING_PAYMENT).
+    await waitFor(
+      async () => {
+        const order = await advisor.order.salesOrdersApi.getOrder({ orderId });
+        return order.status === 'COMPLETED' ? order : undefined;
+      },
+      { timeoutMs: 60_000, intervalMs: 1_000 },
+    );
 
     slipReference = `SLIP-${context.runId}`;
     await call('recordCashMovement', () =>
