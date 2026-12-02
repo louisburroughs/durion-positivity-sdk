@@ -201,6 +201,8 @@ const harness = (options: {
   bookAt?: string[];
   /** Virtual minutes each job must wait after its first step (FakeJob.holdAfterFirstMinutes). */
   holdAfterFirstMinutes?: number;
+  /** The orphan port, when a test exercises the pre-reconcile release. */
+  orphans?: DayRunnerDeps['orphans'];
 }): Harness => {
   const clock = fakeClock(options.startIso);
   const ledger = new ResourceLedger();
@@ -339,6 +341,7 @@ const harness = (options: {
     },
     concurrency: options.concurrency ?? 2,
     jobsToday: () => options.jobsToday ?? 2,
+    orphans: options.orphans,
   };
 
   return { runner: new AcceleratedDayRunner(deps), ledger, jobs, clock, calls, at: at_, appointmentJobs };
@@ -1724,5 +1727,73 @@ describe('AcceleratedDayRunner — a job not ready for its next step', () => {
     for (const job of jobs.filter((candidate) => candidate.ranAt.length > 1)) {
       expect(job.ranAt[1].getTime() - job.ranAt[0].getTime()).toBeGreaterThanOrEqual(45 * 60_000);
     }
+  });
+});
+
+describe('AcceleratedDayRunner — orphaned holds on the board', () => {
+  const orphanPort = (outcome: { released: number; failures: string[] }) => {
+    const released: string[] = [];
+    return {
+      released,
+      port: {
+        release: async (workorderId: string) => {
+          released.push(workorderId);
+          return outcome;
+        },
+      },
+    };
+  };
+
+  it('releases a workorder no claim owns and re-reads the board before reconciling', async () => {
+    const orphans = orphanPort({ released: 2, failures: [] });
+    const { runner, calls } = harness({
+      startIso: '2025-11-03T07:00:00Z',
+      stepMinutes: 5,
+      rosters: [roster({ boardWorkorderIds: ['wo-orphan'] })],
+      orphans: orphans.port,
+    });
+
+    await runner.runDay(1);
+
+    expect(orphans.released).toEqual(['wo-orphan']);
+    expect(calls.slice(0, 2)).toEqual(['discover', 'discover']);
+  });
+
+  it('leaves a workorder its own carried claim holds', async () => {
+    const orphans = orphanPort({ released: 2, failures: [] });
+    const { runner, ledger, calls } = harness({
+      startIso: '2025-11-03T07:00:00Z',
+      stepMinutes: 5,
+      rosters: [roster({ boardWorkorderIds: ['wo-own'] })],
+      orphans: orphans.port,
+    });
+    ledger.reconcile(roster());
+    const claim = ledger.claim('site-1', new Date('2025-11-02T15:00:00Z'), 'BAY');
+    if (!claim) {
+      throw new Error('expected a claim');
+    }
+    ledger.attach(claim, 'wo-own');
+    ledger.carry(claim);
+
+    await runner.runDay(1);
+
+    expect(orphans.released).toEqual([]);
+    expect(calls.filter((call) => call === 'discover')).toHaveLength(1);
+  });
+
+  it('does not re-read the board when nothing was there to release', async () => {
+    // A 404 or 409 on both releases: completion already let the technician go.
+    const orphans = orphanPort({ released: 0, failures: [] });
+    const { runner, calls } = harness({
+      startIso: '2025-11-03T07:00:00Z',
+      stepMinutes: 5,
+      rosters: [roster({ boardWorkorderIds: ['wo-closed'] })],
+      orphans: orphans.port,
+    });
+
+    await runner.runDay(1);
+
+    expect(orphans.released).toEqual(['wo-closed']);
+    expect(calls.filter((call) => call === 'discover')).toHaveLength(1);
   });
 });

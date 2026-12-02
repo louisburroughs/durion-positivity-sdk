@@ -143,10 +143,24 @@ export interface DiscoveryPort {
   rosters(at: Date): Promise<SiteRoster[]>;
 }
 
+/**
+ * Releases what a workorder this run does not own still holds on the board.
+ *
+ * Says how many releases the backend accepted and which ones failed.
+ */
+export interface OrphanPort {
+  release(workorderId: string): Promise<{ released: number; failures: string[] }>;
+}
+
 export interface DayRunnerDeps {
   calendar: ShopCalendar;
   ledger: ResourceLedger;
   discovery: DiscoveryPort;
+  /**
+   * Frees bays and technicians held by workorders no claim of this run owns, before
+   * the day reconciles. Optional: without it those holds are read as busy, as before.
+   */
+  orphans?: OrphanPort;
   shift: ShiftPort;
   maintenance: MaintenancePort;
   appointments: AppointmentPort;
@@ -382,7 +396,10 @@ export class AcceleratedDayRunner {
 
     // RECONCILE. Anything the board reports as occupied starts the day held, including
     // records left open by a previous day, a previous run or the seeder.
-    const rosters = await this.deps.discovery.rosters(schedule.observedAt);
+    let rosters = await this.deps.discovery.rosters(schedule.observedAt);
+    if (await this.releaseOrphans(rosters)) {
+      rosters = await this.deps.discovery.rosters(schedule.observedAt);
+    }
     for (const roster of rosters) {
       this.deps.ledger.reconcile(roster);
     }
@@ -534,6 +551,48 @@ export class AcceleratedDayRunner {
     report.laborSuspended += await this.suspendLabor(report);
     report.carriedOut = this.carried.length;
     return report;
+  }
+
+  /**
+   * Releases the holds of workorders on the board that no claim of this run owns.
+   *
+   * A run that stops mid-day (the clock converging, a deploy, a failed day) leaves its
+   * jobs open with a bay and a technician bound to them, and real-clock work can leave
+   * the same behind. Discovery reads those technicians as busy for every later day, so
+   * the roster shrinks until a site reports no idle technician at all. Nothing else
+   * works the board during an accelerated run (the environment lock), so a workorder
+   * this run does not hold is nobody's: it is released and named, not counted busy.
+   *
+   * Returns whether anything was released, so the caller re-reads the board.
+   */
+  private async releaseOrphans(rosters: readonly SiteRoster[]): Promise<boolean> {
+    const orphans = this.deps.orphans;
+    if (!orphans) {
+      return false;
+    }
+    const owned = new Set(
+      this.deps.ledger
+        .activeClaims()
+        .map((claim) => claim.workorderId)
+        .filter((id): id is string => id !== undefined),
+    );
+    let released = false;
+    for (const roster of rosters) {
+      for (const workorderId of roster.boardWorkorderIds ?? []) {
+        if (owned.has(workorderId)) {
+          continue;
+        }
+        const outcome = await orphans.release(workorderId);
+        if (outcome.released > 0) {
+          released = true;
+          this.log(`${roster.code}: released orphaned workorder ${workorderId} (held on the board, owned by no claim)`);
+        }
+        for (const failure of outcome.failures) {
+          this.log(`${roster.code}: WARNING: ${failure}; it stays busy on the board`);
+        }
+      }
+    }
+    return released;
   }
 
   /**

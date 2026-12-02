@@ -309,9 +309,14 @@ describe('The accelerated year', () => {
 
   it('Z10 — every hold was given back', () => {
     // A technician left attached to a workorder reads as busy to the next run's
-    // discovery until someone unpicks it by hand.
-    expect(result.ledger.openClaims()).toEqual([]);
-    console.log(`[Z10] ${result.ledger.carriedClaims().length} job(s) still in progress at the end of the run`);
+    // discovery until someone unpicks it by hand. The run releases whatever it still
+    // holds when it stops; what it could not release is the failure.
+    console.log(`[Z10] ${result.releasedAtStop.length} job(s) still in progress at the stop, released`);
+    for (const problem of result.unreleased.slice(0, 10)) {
+      console.log(`[Z10] unreleased: ${problem}`);
+    }
+    expect(result.unreleased).toEqual([]);
+    expect(result.ledger.activeClaims()).toEqual([]);
   });
 
   it('Z11 — the invoices the backend stored agree with what the run reported', async () => {

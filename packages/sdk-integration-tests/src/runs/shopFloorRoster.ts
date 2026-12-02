@@ -59,6 +59,15 @@ export const busyTechnicianIds = (board: BoardView, on: Date): Set<string> =>
       .map((mechanic) => mechanic.personId),
   );
 
+/** Every workorder the board shows holding a position or a technician, once each. */
+export const boardWorkorderIds = (board: BoardView): string[] => [
+  ...new Set(
+    [...(board.bays ?? []), ...(board.mobileUnits ?? []), ...(board.mechanics ?? [])]
+      .map((row) => row.assignedWorkorderId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  ),
+];
+
 /**
  * Builds the roster, or says why the site is not loadable.
  *
@@ -114,6 +123,7 @@ export const buildRoster = (
       occupiedPositions: entries.filter((entry) => entry.occupied).map((entry) => entry.position),
       idleTechnicianIds: technicianIds.filter((id) => !busy.has(id)),
       busyTechnicianIds: technicianIds.filter((id) => busy.has(id)),
+      boardWorkorderIds: boardWorkorderIds(board),
     },
   };
 };

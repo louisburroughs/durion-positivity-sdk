@@ -1,5 +1,5 @@
 import { SeederRandom } from '@durion-sdk/seeder';
-import { createAppointmentPort, refusedDecisions } from './acceleratedPorts';
+import { createAppointmentPort, refusedDecisions, releaseWorkorderHolds } from './acceleratedPorts';
 import type { BuilderContext } from './builders';
 import type { DomainClients } from './personas';
 import { ShopCalendar } from './shopCalendar';
@@ -151,5 +151,67 @@ describe('createAppointmentPort (#148)', () => {
 
     port.startArrival(arrival.appointmentId);
     expect(port.arrivals()).toEqual([]);
+  });
+});
+
+describe('releaseWorkorderHolds', () => {
+  const httpError = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { response: new Response('{}', { status }) });
+
+  const manager = (position: () => Promise<void>, technician: () => Promise<void>) => {
+    const calls: string[] = [];
+    const clients = {
+      workorder: {
+        servicePositionAPIApi: {
+          releaseServicePosition: async () => {
+            calls.push('position');
+            await position();
+          },
+        },
+        technicianAssignmentAPIApi: {
+          releaseTechnician: async () => {
+            calls.push('technician');
+            await technician();
+          },
+        },
+      },
+    } as unknown as DomainClients;
+    return { clients, calls };
+  };
+
+  it('releases the position, then the technician', async () => {
+    const { clients, calls } = manager(async () => undefined, async () => undefined);
+
+    expect(await releaseWorkorderHolds(clients, 'wo-1', 'reason')).toEqual({ released: 2, failures: [] });
+    expect(calls).toEqual(['position', 'technician']);
+  });
+
+  it('treats a 404 or 409 as nothing to release, not as a release or a failure', async () => {
+    const { clients } = manager(
+      async () => {
+        throw httpError(404);
+      },
+      async () => {
+        throw httpError(409);
+      },
+    );
+
+    expect(await releaseWorkorderHolds(clients, 'wo-1', 'reason')).toEqual({ released: 0, failures: [] });
+  });
+
+  it('reports any other refusal and still tries the technician', async () => {
+    const { clients, calls } = manager(
+      async () => {
+        throw httpError(500);
+      },
+      async () => undefined,
+    );
+
+    const outcome = await releaseWorkorderHolds(clients, 'wo-1', 'reason');
+
+    expect(outcome.released).toBe(1);
+    expect(outcome.failures).toHaveLength(1);
+    expect(outcome.failures[0]).toContain('could not release the service position on workorder wo-1');
+    expect(calls).toEqual(['position', 'technician']);
   });
 });

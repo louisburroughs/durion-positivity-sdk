@@ -27,7 +27,7 @@ import { ListTimeEntriesStatusEnum } from '@durion-sdk/people';
 import { createPurchaseOrderOnceVendorReplicated } from '@durion-sdk/seeder';
 import type { ReferenceCache } from '@durion-sdk/seeder';
 import { readNumber, readString, requireField, type BuilderContext } from './builders';
-import { call, formatError, isHttpStatus, readAllPages, retryWhileReplicating } from './http';
+import { call, formatError, httpStatusOf, isHttpStatus, readAllPages, retryWhileReplicating } from './http';
 import type { DomainClients } from './personas';
 import type { ShopCalendar } from './shopCalendar';
 import {
@@ -35,6 +35,7 @@ import {
   type AppointmentPort,
   type DiscoveryPort,
   type MaintenancePort,
+  type OrphanPort,
   type ShiftPort,
 } from './acceleratedDayRunner';
 import { buildRoster, type StaffingView } from '../runs/shopFloorRoster';
@@ -47,6 +48,60 @@ import { siteCapacity, siteClaimOrder } from './siteShare';
 const siteCapacityForBays = (roster: SiteRoster): number => siteCapacity(roster, 'BAY');
 
 const log = (message: string): void => console.log(`[accel] ${message}`);
+
+/** What {@link releaseWorkorderHolds} freed, and what it could not. */
+export interface HoldRelease {
+  /** Releases the backend accepted: 0, 1 (position or technician) or 2. */
+  released: number;
+  failures: string[];
+}
+
+/**
+ * Frees the bay or mobile unit and the technician a workorder holds, leaving the
+ * workorder itself open.
+ *
+ * Best effort and in the order that frees the board: the position first, then the
+ * technician. A 404 or 409 means there was nothing of that kind to release (the
+ * workorder never had a position, or completion already let it go) and is not a
+ * failure, and not a release either. Failures come back as messages, so the
+ * caller decides whether they fail a day or are only logged.
+ */
+export async function releaseWorkorderHolds(
+  manager: DomainClients,
+  workorderId: string,
+  reason: string,
+): Promise<HoldRelease> {
+  const result: HoldRelease = { released: 0, failures: [] };
+  const releases: Array<[string, () => Promise<unknown>]> = [
+    ['service position', () => manager.workorder.servicePositionAPIApi.releaseServicePosition({ workorderId, reason })],
+    ['technician', () => manager.workorder.technicianAssignmentAPIApi.releaseTechnician({ workorderId, reason })],
+  ];
+  for (const [what, attempt] of releases) {
+    try {
+      await attempt();
+      result.released += 1;
+    } catch (error) {
+      const status = httpStatusOf(error);
+      if (status === 404 || status === 409) {
+        continue;
+      }
+      result.failures.push(`could not release the ${what} on workorder ${workorderId}: ${await formatError(error)}`);
+    }
+  }
+  return result;
+}
+
+/** Releases what an orphaned workorder holds, as the manager (see {@link releaseWorkorderHolds}). */
+export function createOrphanPort(manager: DomainClients, runId: string): OrphanPort {
+  return {
+    release: (workorderId) =>
+      releaseWorkorderHolds(
+        manager,
+        workorderId,
+        `Accelerated run: released an orphaned hold no run owns [${runId}]`,
+      ),
+  };
+}
 
 /**
  * Sites with a usable dispatch board, as `shopFloorLoad` discovers them.
