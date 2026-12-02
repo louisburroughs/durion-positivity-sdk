@@ -17,7 +17,9 @@ import {
   createAppointmentPort,
   createDiscoveryPort,
   createMaintenancePort,
+  createOrphanPort,
   createShiftPort,
+  releaseWorkorderHolds,
 } from './acceleratedPorts';
 import { createPersonAccount, createVehicle, seedFromRunId, type BuilderContext } from './builders';
 import { formatError } from './http';
@@ -78,6 +80,15 @@ export interface YearRunResult {
    * designed, not a failed day. They are reported so the open workorders are visible.
    */
   reclaimed: string[];
+  /**
+   * Jobs still holding a bay and a technician when the run stopped, which it released
+   * on the way out (the workorders stay open). Without this a run that converged or
+   * failed mid-day left every one of them bound, and the next run read those
+   * technicians as busy all year.
+   */
+  releasedAtStop: string[];
+  /** Holds the run could not release on the way out: these stay busy until unpicked by hand. */
+  unreleased: string[];
   /**
    * Month end: the months that had fully ended before the last driven day began, and
    * the ones the run closed (this process or an earlier one of the same year).
@@ -202,6 +213,7 @@ export async function runAcceleratedYear(options: YearRunOptions = {}): Promise<
     calendar,
     ledger,
     discovery: createDiscoveryPort(as.admin, as.manager),
+    orphans: createOrphanPort(as.manager, context.runId),
     shift: createShiftPort(as.admin, as.manager, ctx.refs),
     maintenance,
     appointments,
@@ -267,41 +279,21 @@ export async function runAcceleratedYear(options: YearRunOptions = {}): Promise<
         log(`  ${claim.positionId}/${claim.technicianId}: no workorder recorded, nothing to release`);
         continue;
       }
-      let releasedBoth = true;
-      // Best effort, in the order that frees the board: the position first, then the
-      // technician. A failure here is reported rather than fatal — the run can work
+      // Best effort. A failure here is reported rather than fatal — the run can work
       // the remaining bays, and a human needs to know which one it could not reclaim.
-      for (const [what, attempt] of [
-        [
-          'service position',
-          () =>
-            as.manager.workorder.servicePositionAPIApi.releaseServicePosition({
-              workorderId: claim.workorderId as string,
-              reason: `Released on resume: left open by an interrupted run [${context.runId}]`,
-            }),
-        ],
-        [
-          'technician',
-          () =>
-            as.manager.workorder.technicianAssignmentAPIApi.releaseTechnician({
-              workorderId: claim.workorderId as string,
-              reason: `Released on resume: left open by an interrupted run [${context.runId}]`,
-            }),
-        ],
-      ] as Array<[string, () => Promise<unknown>]>) {
-        try {
-          await attempt();
-        } catch (error) {
-          releasedBoth = false;
-          log(
-            `  WARNING: could not release the ${what} on workorder ${claim.workorderId} ` +
-              `(${claim.positionId}/${claim.technicianId}): ${await formatError(error)}. ` +
-              'The next reconciliation will count it busy until this is unpicked by hand.',
-          );
-        }
+      const { failures: releaseFailures } = await releaseWorkorderHolds(
+        as.manager,
+        claim.workorderId,
+        `Released on resume: left open by an interrupted run [${context.runId}]`,
+      );
+      for (const failure of releaseFailures) {
+        log(
+          `  WARNING: ${failure} (${claim.positionId}/${claim.technicianId}). ` +
+            'The next reconciliation will count it busy until this is unpicked by hand.',
+        );
       }
 
-      if (releasedBoth) {
+      if (releaseFailures.length === 0) {
         log(`  released ${claim.positionId}/${claim.technicianId} from workorder ${claim.workorderId}`);
         reclaimed.push(
           `workorder ${claim.workorderId} was left open by an interrupted run and was released rather than ` +
@@ -483,6 +475,45 @@ export async function runAcceleratedYear(options: YearRunOptions = {}): Promise<
     }
   }
 
+  // Whatever the run still holds when it stops — carried jobs at the end of the year,
+  // or a day cut short by convergence, a failure or the budget — is released here. No
+  // process will advance these jobs again: a resume releases its predecessor's claims
+  // rather than adopting them, so releasing now only does that earlier, and it keeps a
+  // fresh run (a new journal) from inheriting technicians it cannot see the owner of.
+  const releasedAtStop: string[] = [];
+  const unreleased: string[] = [];
+  const unreleasedClaims: typeof stranded = [];
+  const stillHeld = ledger.activeClaims();
+  if (stillHeld.length > 0) {
+    log(`${stillHeld.length} job(s) still hold a bay and a technician at the stop; releasing them`);
+    const releasedAt = await clock.now().catch(() => new Date());
+    for (const claim of stillHeld) {
+      const failures = claim.workorderId
+        ? (
+            await releaseWorkorderHolds(
+              as.manager,
+              claim.workorderId,
+              `Released at the end of an accelerated run (${stoppedBecause}) [${context.runId}]`,
+            )
+          ).failures
+        : [];
+      ledger.release(claim, releasedAt);
+      const held = `${claim.position.id}/${claim.technicianId}`;
+      if (failures.length === 0) {
+        releasedAtStop.push(`workorder ${claim.workorderId ?? '(none yet)'} released ${held}`);
+      } else {
+        unreleased.push(...failures.map((failure) => `${failure} (${held})`));
+        unreleasedClaims.push({
+          positionId: claim.position.id,
+          technicianId: claim.technicianId,
+          workorderId: claim.workorderId,
+        });
+      }
+    }
+    journal.recordOpenClaims([...stillStuck, ...unreleasedClaims]);
+    journal.flush();
+  }
+
   const sum = (pick: (report: DayReport) => number): number => reports.reduce((total, report) => total + pick(report), 0);
 
   const result: YearRunResult = {
@@ -520,6 +551,8 @@ export async function runAcceleratedYear(options: YearRunOptions = {}): Promise<
     journal,
     failures,
     reclaimed,
+    releasedAtStop,
+    unreleased,
     periods: {
       ended: monthsToClose(first.virtualStart, new Date(`${lastVirtualDate}T00:00:00.000Z`), []),
       closed: journal.closedPeriods,

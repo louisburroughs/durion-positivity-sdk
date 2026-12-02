@@ -62,6 +62,23 @@ describe('busyTechnicianIds', () => {
 });
 
 describe('buildRoster', () => {
+  it('lists each workorder the board shows holding a position or a technician, once', () => {
+    const roster = rosterOf(
+      {
+        bays: [bay('b1', { available: false, assignedWorkorderId: 'wo-1' }), bay('b2')],
+        mobileUnits: [unit('u1', { available: false, assignedWorkorderId: 'wo-2' })],
+        mechanics: [
+          { personId: 't1', assignedWorkorderId: 'wo-1' },
+          { personId: 't2', assignedWorkorderId: 'wo-3' },
+          { personId: 't3' },
+        ],
+      },
+      [tech('t1'), tech('t2'), tech('t3')],
+    );
+
+    expect(roster.boardWorkorderIds).toEqual(['wo-1', 'wo-2', 'wo-3']);
+  });
+
   it('splits positions into free and occupied', () => {
     const roster = rosterOf({
       bays: [bay('1'), bay('2', { assignedWorkorderId: 'wo-1' }), bay('3', { available: false })],

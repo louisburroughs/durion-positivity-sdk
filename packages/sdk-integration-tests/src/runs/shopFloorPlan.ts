@@ -34,6 +34,12 @@ export interface SiteRoster {
   occupiedPositions: ShopPosition[];
   idleTechnicianIds: string[];
   busyTechnicianIds: string[];
+  /**
+   * Every workorder the board shows holding a bay, a mobile unit or a technician.
+   * The accelerated run releases the ones it does not own (orphans of a run that
+   * stopped mid-day, or of real-clock work); optional so plain plans can omit it.
+   */
+  boardWorkorderIds?: string[];
 }
 
 export interface PlannedJob {
