@@ -417,8 +417,12 @@ describe('The accelerated year', () => {
 
     const personas = new Personas(ItestConfig.fromEnv());
     await personas.login();
+    // The audit reads every workorder of the year, across every shop. tech2 holds
+    // shop_floor only at the suite site and is refused (403 LOCATION_SCOPE_DENIED) on
+    // the other shops' jobs; tech is staffed at CORP-HQ-001, the root of the location
+    // tree, so its scope covers them all.
     const { checked, violations } = await auditLaborSpans(
-      personas.as('tech2'),
+      personas.as('tech'),
       calendar,
       workorderIds,
       kindByWorkorderId,
