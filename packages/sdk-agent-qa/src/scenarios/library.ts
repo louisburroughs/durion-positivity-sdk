@@ -316,12 +316,14 @@ const daily: ScenarioInput[] = [
     goal:
       "Go through this location's timekeeping before the day gets busy. " +
       'First, missed clock-outs: read who works here and each person\'s clock state. Anyone whose work session has been ' +
-      'open since a previous day forgot to clock out. For each: stop the session now, find the time entry it produced ' +
-      '(the time entries for this location, by employee and work date), and record a time entry exception for the ' +
-      'employee with code MISSED_CLOCK_OUT against that entry. The entry now ends this morning, which is wrong, so ' +
-      'propose a time entry adjustment on it: the same start, and an end at 17:30 on the day it started, with reason ' +
-      'code MISSED_CLOCK_OUT and a note. Approve the adjustment, then resolve the exception with a note saying what was ' +
-      'corrected. Then clock the person in for today. ' +
+      'open since a previous day forgot to clock out. Do not stop that session: stopping ends it at this moment, which ' +
+      'is wrong, and files no time entry. Close it as their manager instead, while it is still open, with the missed ' +
+      'clock-out correction for another person: the session id, an end at 17:30 local time on the day the session ' +
+      'started, and a note saying the person forgot to clock out. That one call ends the session at 17:30, files its ' +
+      'time entry and a MISSED_CLOCK_OUT adjustment for approval, and resolves the session\'s missed clock-out ' +
+      'exception. Do not approve that adjustment yourself: you filed it, so another approver decides it, and the ' +
+      'service refuses your approval. Read the time entry it filed to check it ends at 17:30, then clock the person in ' +
+      'for today. ' +
       'Second, the exceptions already open for the people who work here: read them. Acknowledge any still merely open. ' +
       'One for a missed or short break on a day the person plainly worked through lunch is waived, with that as the ' +
       'reason; one whose time entry has since been corrected is resolved; anything else stays acknowledged and goes in ' +
@@ -333,7 +335,7 @@ const daily: ScenarioInput[] = [
     operations: [
       'people.PeopleAvailabilityAPIApi.listPeopleAvailability',
       'people.WorkSessionsAPIApi.getCurrentWorkSession',
-      'people.WorkSessionsAPIApi.stopWorkSession',
+      'people.WorkSessionsAPIApi.closeMissedWorkSessionClockOutForPerson',
       'people.WorkSessionsAPIApi.startWorkSession',
       'people.TimeEntryApprovalAPIApi.listTimeEntries',
       'people.TimeEntryApprovalAPIApi.getTimeEntry',
@@ -342,8 +344,6 @@ const daily: ScenarioInput[] = [
       'people.PeopleExceptionsApi.acknowledgeTimeEntryException',
       'people.PeopleExceptionsApi.resolveTimeEntryException',
       'people.PeopleExceptionsApi.waiveTimeEntryException',
-      'people.PeopleTimeEntriesApi.createTimeEntryAdjustment',
-      'people.PeopleTimeEntriesApi.approveTimeEntryAdjustment',
       'people.PeopleTimeEntriesApi.listTimeEntryAdjustments',
       'people.PeopleReportsAPIApi.getAttendanceDiscrepancyReport',
     ],

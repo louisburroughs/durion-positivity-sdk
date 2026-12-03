@@ -200,10 +200,20 @@ describe('scenario library', () => {
           'people.PeopleExceptionsApi.acknowledgeTimeEntryException',
           'people.PeopleExceptionsApi.resolveTimeEntryException',
           'people.PeopleExceptionsApi.waiveTimeEntryException',
-          'people.PeopleTimeEntriesApi.createTimeEntryAdjustment',
-          'people.PeopleTimeEntriesApi.approveTimeEntryAdjustment',
+          'people.WorkSessionsAPIApi.closeMissedWorkSessionClockOutForPerson',
         ]),
       );
+    });
+
+    it('closes a missed clock-out with the manager correction, never a stop at the time of the review', () => {
+      const review = byId('timekeeping-review');
+      // stopWorkSession ends the session at the server's now and files no time entry, so an agent told to stop and then
+      // find the entry hunts for one that does not exist; the filer may not approve its own adjustment (TIME_SELF_APPROVAL).
+      expect(review?.operations).not.toContain('people.WorkSessionsAPIApi.stopWorkSession');
+      expect(review?.operations).not.toContain('people.PeopleTimeEntriesApi.createTimeEntryAdjustment');
+      expect(review?.operations).not.toContain('people.PeopleTimeEntriesApi.approveTimeEntryAdjustment');
+      expect(review?.goal).toMatch(/Do not stop that session/);
+      expect(review?.goal).toMatch(/17:30 local time on the day the session started/);
     });
 
     it('approves each site\'s week on Monday, then signs the period off for the whole business', () => {
