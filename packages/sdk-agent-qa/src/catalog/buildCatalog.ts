@@ -319,6 +319,15 @@ class PackageReader {
 
 const HTTP_METHODS: ReadonlySet<string> = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
+/**
+ * True when the backend documents the operation as a stub that answers 501 NOT_IMPLEMENTED on every call,
+ * such as inventory's site default locations. Calling one is never a step of real work, and its 501 would
+ * otherwise count as a server error against the scenario.
+ */
+export function isNotImplementedStub(description: string): boolean {
+  return /\b501\b/.test(description) && /not[ _]implemented/i.test(description);
+}
+
 function readApiFile(pkg: string, file: string, reader: PackageReader): Operation[] {
   const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
   const local = readDecls(source);
@@ -358,6 +367,9 @@ function readApiFile(pkg: string, file: string, reader: PackageReader): Operatio
       const lines = docLines(method);
       const summary = lines.length > 0 ? lines[lines.length - 1] : name;
       const description = lines.length > 1 ? lines.slice(0, -1).join(' ') : summary;
+      if (isNotImplementedStub(description)) {
+        continue; // A documented stub can only fail; the agent never needs to find or call it.
+      }
 
       const operation: Operation = {
         id: `${pkg}.${api}.${name}`,
