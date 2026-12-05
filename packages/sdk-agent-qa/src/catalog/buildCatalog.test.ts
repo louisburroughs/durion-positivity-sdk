@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { toolNameFor } from '../tools/toolkit';
-import { buildCatalog } from './buildCatalog';
+import { buildCatalog, isNotImplementedStub } from './buildCatalog';
 import { classifyRisk } from './risk';
 import { zodFromIr } from './zodFromIr';
 
@@ -23,6 +23,26 @@ describe('buildCatalog', () => {
       expect(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).toContain(operation.http);
       expect(operation.summary.length).toBeGreaterThan(0);
     }
+  });
+
+  it('leaves out operations the backend documents as 501 stubs', () => {
+    for (const id of [
+      'inventory.InventorySitesApi.getSiteDefaultLocations',
+      'inventory.InventorySitesApi.updateSiteDefaultLocations',
+      'inventory.InventoryAvailabilityApi.updateInventoryAvailability',
+      'inventory.PickingListsApi.confirmPickingList',
+    ]) {
+      expect(catalog.byId.has(id)).toBe(false);
+    }
+    expect(catalog.operations.filter((operation) => isNotImplementedStub(operation.description))).toEqual([]);
+    expect(catalog.byId.has('inventory.InventoryAvailabilityApi.getAvailabilityBySku')).toBe(true);
+  });
+
+  it('recognises a stub only by a documented 501 NOT_IMPLEMENTED', () => {
+    expect(isNotImplementedStub('This endpoint is a stub that always answers 501 Not Implemented.')).toBe(true);
+    expect(isNotImplementedStub('Rejects direct writes with 501 NOT_IMPLEMENTED by design.')).toBe(true);
+    expect(isNotImplementedStub('Returns 409 when the period is closed; never 501.')).toBe(false);
+    expect(isNotImplementedStub('Answers NOT_IMPLEMENTED for unsupported regimes.')).toBe(false);
   });
 
   it('never lists a Raw twin as an operation', () => {
